@@ -1,0 +1,130 @@
+/* DockFlare · shared shell and ingress workspace */
+html[data-theme] {
+    --fc-page:#eff4f6; --fc-panel:#fff; --fc-line:#d8e3e7;
+    --fc-ink:#132738; --fc-soft:#506576; --fc-accent:#00685b;
+    --fc-tint:#def6ef; --fc-error:#b12b36; --fc-wait:#884c00;
+    --p:44% .09 175; --pc:100% 0 0;
+}
+html[data-theme=dark] {
+    --fc-page:#09111b; --fc-panel:#101c29; --fc-line:#29394a;
+    --fc-ink:#eff6fc; --fc-soft:#aabed0; --fc-accent:#65e8c2;
+    --fc-tint:#163c39; --fc-error:#ff9391; --fc-wait:#ffc27d;
+    --p:85% .132 171; --pc:21% .04 185;
+    --b1:22% .029 251; --b2:19% .026 251; --b3:30% .03 251;
+}
+html[data-theme] body {
+    min-height:100vh; background:var(--fc-page) !important;
+    color:var(--fc-ink); font-family:Inter, system-ui, sans-serif;
+}
+.df-aurora-layer,.df-vignette-layer { display:none }
+html[data-theme] body > header, html[data-theme] main .card {
+    background:var(--fc-panel) !important;
+    border:1px solid var(--fc-line) !important;
+    box-shadow:0 6px 24px #07142608 !important;
+}
+html[data-theme] body > header { border-width:0 0 1px !important }
+body > header .navbar { min-height:74px; gap:12px }
+body > header .navbar-start,body > header .navbar-end { width:auto; flex:1 }
+.fc-brand { display:flex; align-items:center; gap:10px; font-size:21px; font-weight:740; letter-spacing:-.05em }
+.fc-brand svg { color:var(--fc-accent) }
+html[data-theme] header .menu a.active {
+    background:var(--fc-tint) !important; color:var(--fc-accent) !important;
+    border-radius:9px; font-weight:650;
+}
+body > main { min-width:0; padding-top:28px !important }
+body > main .card,body .modal-box { border-radius:18px }
+body .btn-primary { background:var(--fc-accent); color:var(--fc-panel) !important; border:none }
+body .btn-primary:hover { filter:brightness(.91) }
+body :focus-visible { outline:3px solid var(--fc-accent) !important; outline-offset:2px }
+#reconciliation-status:empty,#reconciliation-status-message:empty { display:none }
+#fc-rules .card-body { padding:0; min-width:0; gap:0 }
+.fc-banner {
+    position:relative; isolation:isolate; overflow:hidden; padding:28px 32px;
+    background:radial-gradient(ellipse at 82% 52%,#134f53,transparent 47%),linear-gradient(112deg,#112234,#0b2232);
+    border-radius:17px 17px 0 0; color:white;
+}
+.fc-banner > span {
+    font-size:11px; text-transform:uppercase; font-weight:650; letter-spacing:.18em; color:#81efcf;
+}
+.fc-banner h1 { font-size:clamp(25px,3vw,40px); letter-spacing:-.045em; font-weight:620; line-height:1.16; margin:6px 0 20px }
+.fc-lines { position:absolute; height:130%; right:0; top:-16%; z-index:-1; color:#58edcb; pointer-events:none }
+.fc-banner .btn-primary { background:#80efd1; color:#092c2b !important; padding:0 17px; width:auto; min-height:44px; margin:0; border-radius:10px }
+.fc-banner .btn:focus-visible { outline-color:white !important }
+.fc-toolbar,.fc-options,.fc-quick,.fc-search,.fc-quick button { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+.fc-toolbar,.fc-options { justify-content:space-between; padding:20px 26px 0 }
+.fc-options { padding-block:8px; color:var(--fc-soft); font-size:13px }
+.fc-options button { min-height:40px; font-weight:600; color:var(--fc-accent) }
+#filter-toggle::after { content:' +'; font-size:17px }
+#filter-toggle[aria-expanded=true]::after { content:' −' }
+#filter-stats { margin-left:auto; font-variant-numeric:tabular-nums }
+#fc-filters { padding:0 26px 22px }
+.fc-quick { gap:5px }
+.fc-quick button {
+    border:1px solid transparent; padding:0 11px; min-height:44px;
+    border-radius:10px; color:var(--fc-soft); font-size:13px; font-weight:560;
+}
+.fc-quick b { font-variant-numeric:tabular-nums; color:var(--fc-ink); font-size:15px }
+.fc-quick button:hover { border-color:var(--fc-line) }
+.fc-quick button[aria-pressed=true] { color:var(--fc-accent); background:var(--fc-tint) }
+.fc-quick [data-filter=failed] b { color:var(--fc-error) }
+.fc-search { border:1px solid var(--fc-line); padding:0 14px; border-radius:11px; color:var(--fc-soft); flex-wrap:nowrap }
+.fc-search input { background:transparent; min-width:0; width:100%; min-height:44px; font-size:14px; color:var(--fc-ink) }
+.fc-search input::placeholder { color:var(--fc-soft) }
+.fc-search:focus-within { outline:2px solid var(--fc-accent) }
+.fc-search input:focus-visible { outline:none !important }
+#fc-rules [hidden] { display:none !important }
+#fc-rules .table th { background:var(--fc-page); color:var(--fc-soft); letter-spacing:.04em; font-size:11px; text-transform:uppercase }
+#fc-rules .table td { border-color:var(--fc-line); white-space:normal; overflow-wrap:anywhere; vertical-align:middle; padding-block:16px }
+#fc-rules tr[data-rule-key] td:first-child,#fc-rules th:first-child { padding-left:26px }
+#fc-rules td:nth-child(3) > a { font-weight:620; color:var(--fc-accent) }
+#fc-rules .status-badge { display:inline-flex; align-items:center; gap:7px; color:var(--fc-soft); font-weight:600; text-transform:capitalize }
+#fc-rules .status-badge::before { content:''; width:7px; height:7px; background:currentColor; border-radius:50%; flex:none }
+#fc-rules [data-rule-status=active] .status-badge { color:var(--fc-accent) }
+#fc-rules [data-rule-status^=pending] .status-badge { color:var(--fc-wait) }
+#fc-rules :is([data-rule-status=failed],[data-rule-status*=error]) .status-badge { color:var(--fc-error) }
+#fc-rules td small { display:block; color:var(--fc-soft) }
+@media (max-width:1150px) {
+    body > header .navbar-center { display:none }
+    body > header .navbar-start button { display:inline-flex }
+    .fc-lines { opacity:.45; right:-130px }
+    #fc-rules .table-responsive thead { display:none }
+    #fc-rules .table-responsive, #fc-rules tbody { display:block }
+    #fc-rules tr { display:block; padding:12px; border-top:1px solid var(--fc-line); margin:0 }
+    #fc-rules .table td[data-label] { display:grid; grid-template-columns:35% minmax(0,1fr); align-items:center; text-align:right; padding:7px !important; min-height:34px }
+    #fc-rules td[data-label]::before { content:attr(data-label); position:static; color:var(--fc-soft); font-size:12px; text-align:left; font-weight:550; opacity:1; text-transform:none }
+    #fc-rules td[data-label] > * { grid-column:2; justify-self:end; max-width:100% }
+    #fc-rules .table td:has(.dropdown) { display:flex; justify-content:space-between }
+}
+@media (max-width:700px) {
+    body > header .navbar { min-height:62px; padding:0 7px; gap:0 }
+    body > header .navbar-start, body > header .navbar-end { flex:auto }
+    body > header .navbar .btn { padding:0 6px; min-height:44px; width:auto; min-width:38px }
+    body > header .navbar-end > a:first-of-type, .fc-brand svg { display:none }
+    .fc-brand { font-size:17px }
+    body > main { padding:14px 10px !important }
+    .fc-banner { padding:20px }
+    .fc-lines { opacity:.24; right:-180px }
+    .fc-toolbar,.fc-options,#fc-filters { padding-inline:14px }
+    .fc-quick { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); width:100% }
+    .fc-quick button { justify-content:space-between; padding:0 7px; border-color:var(--fc-line); gap:3px }
+    .fc-quick button:last-child { grid-column:span 2 }
+    .fc-search { width:100% }
+    .fc-search input { font-size:16px }
+}
+@media (prefers-reduced-motion:reduce) {
+    body *,body *::before,body *::after { transition-duration:0s !important; animation-duration:.01ms !important; animation-iteration-count:1 !important }
+}
+body .btn.btn-primary * { color:inherit !important }
+#fc-rules .dropdown > button { width:44px; height:44px }
+#fc-rules .overflow-x-auto { overflow:visible }
+#fc-rules .dropdown-content { max-width:calc(100vw - 54px); overflow-wrap:normal }
+#fc-rules .card-body > .alert { margin:16px; width:auto }
+@media (min-width:1151px) {
+    #fc-rules th { width:auto }
+    #fc-rules td:first-child { min-width:140px }
+    #fc-rules td:nth-child(2) { min-width:144px }
+    #fc-rules td:nth-child(3) { width:21% }
+    #fc-rules td:nth-child(5) { width:18% }
+    #fc-rules td:nth-child(6) { width:16% }
+    #fc-rules .status-badge { overflow-wrap:normal }
+}

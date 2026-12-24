@@ -311,20 +311,7 @@ function updateRowFromService(row, service) {
     const statusCell = row.querySelector('[data-role="status-cell"]');
     const statusBadge = statusCell ? statusCell.querySelector('.status-badge') : null;
     if (statusBadge) {
-        if (service.source === 'manual') {
-            statusBadge.textContent = 'Manual';
-            statusBadge.className = 'badge badge-info badge-sm status-badge';
-        } else {
-            const normalizedStatus = (service.status || 'unknown').replace(/_/g, ' ');
-            statusBadge.textContent = normalizedStatus;
-            let badgeClass = 'badge-success';
-            if (service.status && service.status.includes('pending')) {
-                badgeClass = 'badge-warning';
-            } else if (service.status && service.status.includes('error')) {
-                badgeClass = 'badge-error';
-            }
-            statusBadge.className = `badge ${badgeClass} badge-sm status-badge`;
-        }
+        statusBadge.textContent = (service.status || 'unknown').replace(/_/g, ' ');
     }
 
     const expiresCell = row.querySelector('[data-role="expires-cell"]');
@@ -366,6 +353,7 @@ function removeServiceRow(ruleId) {
             removed = true;
         }
     });
+    if (removed) document.dispatchEvent(new Event('df:rules-changed'));
     return removed;
 }
 
@@ -389,6 +377,7 @@ function applyServicesSnapshot(services) {
         servicesById.delete(key);
     });
 
+    document.dispatchEvent(new Event('df:rules-changed'));
     if (servicesById.size > 0) {
         if (document.querySelector('dialog[open]')) {
             pendingServicesReload = true;
@@ -629,6 +618,7 @@ function handleStructuredStateEvent(message) {
             const targetRow = findRowByRuleKey(ruleId);
             if (targetRow && data) {
                 updateRowFromService(targetRow, data);
+                document.dispatchEvent(new Event('df:rules-changed'));
                 updateCountdowns();
             } else {
                 scheduleServicesSnapshotRefresh();

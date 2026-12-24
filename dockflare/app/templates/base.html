@@ -69,15 +69,6 @@
             color: #ffffff !important;
         }
 
-        .btn-primary {
-            background: linear-gradient(180deg, #3b82f6 0%, #4f46e5 100%) !important;
-            border-color: rgba(59,130,246,0.4) !important;
-            box-shadow: 0 6px 20px rgba(59,130,246,0.20), inset 0 -2px 6px rgba(0,0,0,0.20) !important;
-        }
-        .btn-primary:hover {
-            box-shadow: 0 12px 32px rgba(59,130,246,0.35), inset 0 -2px 6px rgba(0,0,0,0.20) !important;
-        }
-
         .btn-secondary {
             background: linear-gradient(180deg, #ec4899 0%, #a855f7 100%) !important;
             border-color: rgba(236,72,153,0.4) !important;
@@ -156,15 +147,6 @@
         }
         header .menu a.active {
             background: transparent !important;
-        }
-        header .menu a.active::after {
-            content: '';
-            position: absolute;
-            bottom: 2px;
-            left: 1rem; right: 1rem;
-            height: 2px;
-            border-radius: 9999px;
-            background: #fb923c;
         }
         [data-theme="light"] header .menu a {
             color: #334155;
@@ -402,6 +384,7 @@
             .table-responsive td > * { max-width: 60%; }
         }
     </style>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/flare.css') }}">
 </head>
 
 <body class="min_h-screen flex flex-col font-sans transition-colors duration-300 bg-base-200/50">
@@ -413,9 +396,9 @@
             
             <div class="navbar-start">
                 <div class="dropdown">
-                    <label tabindex="0" class="btn btn-ghost lg:hidden">
+                    <button type="button" onclick="this.focus()" aria-label="Menu" class="btn btn-ghost lg:hidden">
                         <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h8m-8 6h16" /></svg>
-                    </label>
+                    </button>
                     <ul tabindex="0" class="menu menu-sm dropdown-content mt-3 z-[51] p-2 shadow bg-base-100 rounded-box w-52">
                         <li><a href="{{ url_for('web.status_page') }}" class="{{ 'active' if request.endpoint == 'web.status_page' else '' }}">{{ t('nav.dashboard') }}</a></li>
                         <li><a href="{{ url_for('web.access_policies_page') }}" class="{{ 'active' if request.endpoint == 'web.access_policies_page' else '' }}">{{ t('nav.access_policies') }}</a></li>
@@ -425,12 +408,11 @@
 <li><a href="{{ url_for('help.help_page') }}" class="{{ 'active' if request.endpoint.startswith('help.') else '' }}">{{ t('nav.help') }}</a></li>
                     </ul>
                 </div>
-                <a href="{{ url_for('web.status_page') }}" class="px-2" title="Now you're thinking with tunnels">
-                    <img data-df-logo
-                         data-light-src="{{ url_for('static', filename='images/logo-light.svg') }}"
-                         data-dark-src="{{ url_for('static', filename='images/logo-dark.svg') }}"
-                         src="{{ url_for('static', filename='images/logo-light.svg') }}"
-                         alt="DockFlare Logo" class="h-10 sm:h-12 block align-middle">
+                <a href="{{ url_for('web.status_page') }}" class="fc-brand">
+                    <svg aria-hidden="true" viewBox="0 0 36 36" width="34" height="34" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round">
+                        <path d="M3 29V18a15 15 0 0 1 30 0v11M10 29V18a8 8 0 0 1 16 0v11M17 29V18"/>
+                    </svg>
+                    <span>DockFlare</span>
                 </a>
             </div>
     
