@@ -3,7 +3,7 @@ import os
 import logging
 
 from flask import session
-from markupsafe import Markup
+from markupsafe import Markup, escape
 
 _translations = {}
 _fallback_lang = 'en'
@@ -24,7 +24,8 @@ def t(key, **kwargs):
         value = _translations.get(_fallback_lang, {}).get(key, key)
     if kwargs:
         for k, v in kwargs.items():
-            value = value.replace('{' + k + '}', str(v))
+            # The result is trusted markup, so inserted values must not be able to add any.
+            value = value.replace('{' + k + '}', str(escape(v)))
     return Markup(value)
 
 def get_js_translations():
