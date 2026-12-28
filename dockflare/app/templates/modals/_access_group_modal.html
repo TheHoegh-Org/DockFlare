@@ -4,6 +4,7 @@
             <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2">✕</button>
         </form>
         <h3 id="access_group_modal_title" class="font-bold text-lg mb-4">{{ t('modal.access_group.title_create') }}</h3>
+        <div id="access_group_handover_note" class="alert alert-success text-sm mb-4" role="status" style="display: none;"></div>
 
         <form id="access_group_form" method="POST" class="space-y-6 protocol-aware-form">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

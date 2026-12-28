@@ -331,7 +331,9 @@ def resolve_access_group_policies(group_ids, prefer_reusable):
 
     return policies, False
 
-def handle_access_policy_from_labels(rule_key, hostname_config_item):
+def handle_access_policy_from_labels(rule_key, hostname_config_item, ignore_ui_override=False):
+    # ignore_ui_override is for a change the UI itself asks for: labels must not
+    # overrule a UI choice, but the UI may replace its own earlier choice.
     from app import config
     from app.core import reusable_policies
 
@@ -339,7 +341,7 @@ def handle_access_policy_from_labels(rule_key, hostname_config_item):
         rule_reference = managed_rules.get(rule_key)
         if not rule_reference:
             return False
-        if rule_reference.get("access_policy_ui_override", False):
+        if rule_reference.get("access_policy_ui_override", False) and not ignore_ui_override:
             return False
         rule_working = copy.deepcopy(rule_reference)
 

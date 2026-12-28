@@ -448,7 +448,17 @@ def status_page():
             'error': str(e)
         }
 
+    # The gate view is drawn from this first, without waiting for Cloudflare;
+    # the page then asks for the live version itself.
+    gate_initial = None
+    try:
+        from app.web.gate_routes import build_gate_payload
+        gate_initial = build_gate_payload(live=False, tz_offset_minutes=request.cookies.get('df_tz', 0, type=int))
+    except Exception as gate_error:
+        logging.error(f"Could not prepare the gate view: {gate_error}", exc_info=True)
+
     return render_template('status_page.html',
+                        gate_initial=gate_initial,
                         tunnel_state=template_tunnel_state,
                         agent_state=template_agent_state,
                         initialization=initialization_status,

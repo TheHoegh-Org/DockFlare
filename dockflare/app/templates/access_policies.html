@@ -724,7 +724,7 @@
                 maxOptions: null
             });
 
-            fetch('/api/v2/idp/list')
+            window.dfAccessGroupEditorReady = fetch('/api/v2/idp/list')
                 .then(res => res.json())
                 .then(data => {
                     if (data.success && data.identity_providers) {
@@ -774,8 +774,8 @@
                 publicModeInput.value = 'false';
                 modeDescAuth.style.display = 'flex';
                 modeDescPublic.style.display = 'none';
-                emailFieldContainer.style.display = 'block';
-                idpFieldContainer.style.display = 'block';
+                emailFieldContainer.style.display = '';
+                idpFieldContainer.style.display = '';
                 appSettingsContainer.style.display = 'block';
                 emailField.removeAttribute('required');
             }
@@ -1069,6 +1069,10 @@
             });
         });
 
+        // A door handed over from the dashboard's gate view is opened once the editor is ready.
+        if (typeof openAccessGroupFromGate === 'function') {
+            openAccessGroupFromGate();
+        }
     });
 </script>
 

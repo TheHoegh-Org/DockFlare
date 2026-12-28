@@ -1,0 +1,497 @@
+# DockFlare: Automates Cloudflare Tunnel ingress from Docker labels.
+# Copyright (C) 2025 ChrispyBacon-Dev <https://github.com/ChrispyBacon-dev/DockFlare>
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# dockflare/app/core/gate_overview.py
+"""Build the dashboard's gate overview.
+
+The gate view draws every published address, the door it stands behind and
+what that door asks of a visitor. This module turns DockFlare's state into
+that picture. It is pure: state goes in, a JSON-ready dict comes out. It does
+not call Cloudflare or Docker and it does not change anything.
+
+Words used here:
+  service  one managed rule, i.e. one published address
+  door     what decides who reaches a service: nothing ("open"), one or more
+           access groups, the zone-wide policy, or a policy DockFlare cannot read
+  check    one question a door asks: where are you, who are you, are you on the list
+"""
+import datetime
+
+from app.core.access_policy_rules import effective_access_policies, is_system_access_group
+
+RECENT_LIMIT = 20
+
+# Rule types the checks below understand. Anything else in a policy is counted
+# and named, so the picture never claims to show the whole policy when it does not.
+_KNOWN_RULE_TYPES = {"email", "email_domain", "everyone", "login_method", "geo", "ip"}
+
+
+def _as_list(value):
+    if not value:
+        return []
+    if isinstance(value, (list, tuple)):
+        return [item for item in value if item]
+    return [value]
+
+
+def _iso(value):
+    if isinstance(value, datetime.datetime):
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=datetime.timezone.utc)
+        return value.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if isinstance(value, str) and value:
+        return value
+    return None
+
+
+def _clean_path(path):
+    text = str(path or "").strip()
+    if not text or text == "/":
+        return ""
+    return "/" + text.strip("/")
+
+
+def parse_target(service):
+    """Split a rule's service string into scheme, host and port."""
+    text = str(service or "").strip()
+    if text.startswith("http_status:"):
+        return {"scheme": "http_status", "host": "", "port": "", "text": text, "code": text.split(":", 1)[1]}
+    if "://" not in text:
+        return {"scheme": text, "host": "", "port": "", "text": text}
+    scheme, rest = text.split("://", 1)
+    host_port = rest.split("/", 1)[0]
+    host, port = host_port, ""
+    if host_port.startswith("["):
+        end = host_port.find("]")
+        if end != -1:
+            host = host_port[: end + 1]
+            port = host_port[end + 2:] if host_port[end + 1: end + 2] == ":" else ""
+    elif host_port.count(":") == 1:
+        host, port = host_port.split(":", 1)
+    return {"scheme": scheme, "host": host, "port": port, "text": text}
+
+
+def _rule_types(rules):
+    return [next(iter(rule), None) for rule in rules if isinstance(rule, dict) and rule]
+
+
+def describe_policies(policies, idps_by_id=None, allowed_idps=None):
+    """Read a list of Access policies as the three questions the gate asks.
+
+    Returns public (True when everyone is let through without signing in) and
+    checks: where (a country rule), who (how one signs in) and list (who is
+    let in). A check that the policies do not contain is None.
+    """
+    idps_by_id = idps_by_id or {}
+    policies = [policy for policy in (policies or []) if isinstance(policy, dict)]
+    allow = [p for p in policies if p.get("decision") == "allow"]
+    bypass = [p for p in policies if p.get("decision") == "bypass"]
+    other_decisions = [p for p in policies if p.get("decision") not in ("allow", "bypass")]
+
+    def has_everyone(policy):
+        return any("everyone" in rule for rule in _as_list(policy.get("include")) if isinstance(rule, dict))
+
+    open_bypass = [p for p in bypass if has_everyone(p)]
+    public = bool(open_bypass)
+    deciding = open_bypass if public else allow
+
+    ip_bypass = []
+    for policy in bypass:
+        for rule in _as_list(policy.get("include")):
+            ip = (rule.get("ip") or {}).get("ip") if isinstance(rule, dict) else None
+            if ip and ip not in ip_bypass:
+                ip_bypass.append(ip)
+
+    emails, domains, method_ids, other_rules = [], [], [], []
+    everyone = False
+    blocked_sets, only_sets = [], []
+    for policy in deciding:
+        include = [r for r in _as_list(policy.get("include")) if isinstance(r, dict)]
+        require = [r for r in _as_list(policy.get("require")) if isinstance(r, dict)]
+        exclude = [r for r in _as_list(policy.get("exclude")) if isinstance(r, dict)]
+        for rule in include + require:
+            if "email" in rule:
+                value = str((rule["email"] or {}).get("email") or "").strip().lower()
+                if value and value not in emails:
+                    emails.append(value)
+            elif "email_domain" in rule:
+                value = str((rule["email_domain"] or {}).get("domain") or "").strip().lower().lstrip("@")
+                if value and value not in domains:
+                    domains.append(value)
+            elif "login_method" in rule:
+                value = (rule["login_method"] or {}).get("id")
+                if value and value not in method_ids:
+                    method_ids.append(value)
+        if any("everyone" in rule for rule in include):
+            everyone = True
+        blocked_sets.append({
+            str((rule["geo"] or {}).get("country_code") or "").upper()
+            for rule in exclude if "geo" in rule
+        } - {""})
+        only_sets.append({
+            str((rule["geo"] or {}).get("country_code") or "").upper()
+            for rule in require + include if "geo" in rule
+        } - {""})
+        for rule_type in _rule_types(include + require + exclude):
+            if rule_type and rule_type not in _KNOWN_RULE_TYPES and rule_type not in other_rules:
+                other_rules.append(rule_type)
+
+    where = None
+    if deciding:
+        # A country only counts as blocked when every deciding policy blocks it.
+        blocked = set.intersection(*blocked_sets) if blocked_sets else set()
+        only = set.union(*only_sets) if only_sets and all(only_sets) else set()
+        if only:
+            where = {"mode": "only", "countries": sorted(only)}
+        elif blocked:
+            where = {"mode": "block", "countries": sorted(blocked)}
+
+    who = None
+    people = None
+    if not public:
+        ids = method_ids or [idp for idp in _as_list(allowed_idps) if idp]
+        methods = []
+        for idp_id in ids:
+            known = idps_by_id.get(idp_id) or {}
+            methods.append({
+                "id": idp_id,
+                "type": str(known.get("type") or ""),
+                "name": str(known.get("name") or ""),
+            })
+        who = {"methods": methods, "any": not methods}
+        people = {"emails": emails, "domains": domains, "everyone": everyone}
+
+    return {
+        "public": public,
+        "checks": {"where": where, "who": who, "list": people},
+        "ip_bypass": ip_bypass,
+        "other_rules": other_rules,
+        "extra_policies": len(other_decisions),
+        "empty": not policies,
+    }
+
+
+def _on_list(email, people):
+    if not people:
+        return True
+    if people.get("everyone"):
+        return True
+    if not email:
+        return False
+    email = str(email).strip().lower()
+    if email in people.get("emails", []):
+        return True
+    return email.rsplit("@", 1)[-1] in people.get("domains", [])
+
+
+def infer_stop_reason(event, door):
+    """Guess which check stopped a refused sign-in.
+
+    Cloudflare's log says that a sign-in was refused, not why. A refused
+    visitor has signed in, so what stopped them is the door's own rules:
+    someone who is not on the list was stopped there; someone who is on it can
+    only have met the country rule. Anything else stays "other".
+    """
+    checks = door.get("checks") or {}
+    people = checks.get("list")
+    if people is not None and not people.get("everyone") and not _on_list(event.get("email"), people):
+        return "list" if event.get("email") else "other"
+    if checks.get("where"):
+        return "where"
+    return "other"
+
+
+def _door_for_rule(rule, groups, zone_defaults):
+    """Return (door id, kind, details) for one rule."""
+    policy_type = rule.get("access_policy_type") or None
+    group_ids = [str(g) for g in _as_list(rule.get("access_group_id"))]
+    zone = str(rule.get("zone_name") or "").strip().lower()
+
+    if policy_type == "group" and group_ids:
+        return "g:" + "+".join(sorted(group_ids)), "group", {"group_ids": group_ids}
+    if policy_type == "default_tld":
+        return "zone:" + zone, "zone", {"zone": zone}
+    if policy_type in (None, "none", "public_no_policy") or (policy_type == "group" and not group_ids):
+        if rule.get("access_app_id"):
+            return "custom:unknown", "custom", {"policy_type": "unknown"}
+        if zone and zone_defaults.get(zone):
+            return "zone:" + zone, "zone", {"zone": zone}
+        return "open", "open", {}
+    return "custom:" + str(policy_type), "custom", {"policy_type": str(policy_type)}
+
+
+def _service_entry(rule_key, rule, agents, container_names):
+    hostname = str(rule.get("hostname") or rule_key.split("|", 1)[0])
+    path = _clean_path(rule.get("path"))
+    address = hostname + path
+    target = parse_target(rule.get("service"))
+    source = str(rule.get("source") or "docker")
+
+    agent_id = rule.get("agent_id")
+    agent = agents.get(agent_id) if agent_id else None
+    machine = ""
+    if agent_id:
+        machine = str((agent or {}).get("display_name") or str(agent_id)[:8])
+
+    container_id = rule.get("container_id")
+    tag = ""
+    if container_id:
+        tag = container_names.get(container_id, "")
+        if not tag and agent:
+            for item in _as_list(agent.get("last_complete_containers")):
+                if isinstance(item, dict) and item.get("id") == container_id:
+                    tag = str(item.get("name") or "")
+                    break
+    if not tag:
+        tag = target["host"].strip("[]") or hostname.lstrip("*.").split(".", 1)[0]
+    tag = tag.lstrip("/")
+
+    stopped = rule.get("status") == "pending_deletion"
+    return {
+        "id": rule_key,
+        "tag": tag,
+        "hostname": hostname,
+        "path": path,
+        "address": address,
+        "url": None if hostname.startswith("*") else "https://" + address,
+        "target": target["text"],
+        "target_host": target["host"],
+        "target_port": target["port"],
+        "machine": machine,
+        "source": source,
+        "status": "stopped" if stopped else "running",
+        "delete_at": _iso(rule.get("delete_at")) if stopped else None,
+        "zone": str(rule.get("zone_name") or ""),
+        "tunnel": str(rule.get("tunnel_name") or ""),
+        "access_override": bool(rule.get("access_policy_ui_override")),
+        # State names a group but no Access app was recorded: Cloudflare may not enforce it.
+        "unconfirmed": rule.get("access_policy_type") == "group" and not rule.get("access_app_id"),
+        "app_id": str(rule.get("access_app_id") or ""),
+        "counted": False,
+        "allowed": 0,
+        "denied": 0,
+        "reasons": {},
+    }
+
+
+def _build_door(door_id, kind, details, groups, idps_by_id):
+    door = {
+        "id": door_id,
+        "kind": kind,
+        "name": "",
+        "group_ids": details.get("group_ids", []),
+        "zone": details.get("zone", ""),
+        "policy_type": details.get("policy_type", ""),
+        "missing_groups": [],
+        "editable": False,
+        "system": False,
+        "session": "",
+        "checks": {"where": None, "who": None, "list": None},
+        "ip_bypass": [],
+        "other_rules": [],
+        "extra_policies": 0,
+        "known": kind in ("open", "group"),
+        "services": [],
+        "allowed": 0,
+        "denied": 0,
+        "reasons": {},
+    }
+    if kind != "group":
+        return door
+
+    policies, names, allowed_idps = [], [], []
+    for group_id in door["group_ids"]:
+        group = groups.get(group_id)
+        if not isinstance(group, dict):
+            door["missing_groups"].append(group_id)
+            names.append(group_id)
+            continue
+        names.append(str(group.get("display_name") or group_id))
+        policies.extend(effective_access_policies(group))
+        for idp in _as_list(group.get("allowed_idps")):
+            if idp not in allowed_idps:
+                allowed_idps.append(idp)
+        if not door["session"]:
+            door["session"] = str(group.get("session_duration") or "")
+
+    described = describe_policies(policies, idps_by_id, allowed_idps)
+    door["name"] = " + ".join(names)
+    door["kind"] = "public" if described["public"] else "auth"
+    door["checks"] = described["checks"]
+    door["ip_bypass"] = described["ip_bypass"]
+    door["other_rules"] = described["other_rules"]
+    door["extra_policies"] = described["extra_policies"]
+    door["known"] = not door["missing_groups"] and not described["empty"]
+
+    if len(door["group_ids"]) == 1 and not door["missing_groups"]:
+        group_id = door["group_ids"][0]
+        group = groups[group_id]
+        door["system"] = is_system_access_group(group_id, group)
+        door["editable"] = not door["system"] and not group.get("external_policy")
+    return door
+
+
+_DOOR_ORDER = {"open": 0, "public": 1, "auth": 2, "zone": 3, "custom": 4}
+
+
+def _bucket_index(at, now, offset_minutes):
+    shift = offset_minutes * 60
+    current = int((now.timestamp() + shift) // 3600)
+    return current - int((at.timestamp() + shift) // 3600)
+
+
+def build_overview(rules, groups, agents=None, idps=None, container_names=None,
+                   sign_ins=None, zone_defaults=None, now=None, tz_offset_minutes=0):
+    """Assemble the gate overview.
+
+    rules, groups, agents and idps are snapshots of DockFlare's state.
+    container_names maps container ids to names. sign_ins is the answer of
+    access_log.get_sign_ins() or None. zone_defaults maps a zone name to True
+    when a zone-wide Access policy covers it.
+    """
+    rules = rules or {}
+    groups = groups or {}
+    agents = agents or {}
+    container_names = container_names or {}
+    zone_defaults = zone_defaults or {}
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    try:
+        tz_offset_minutes = max(-840, min(840, int(tz_offset_minutes)))
+    except (TypeError, ValueError):
+        tz_offset_minutes = 0
+
+    idps_by_id = {}
+    for value in (idps or {}).values():
+        if isinstance(value, dict) and value.get("cloudflare_id"):
+            idps_by_id[value["cloudflare_id"]] = value
+
+    doors = {}
+    services = []
+    for rule_key in sorted(rules):
+        rule = rules[rule_key]
+        if not isinstance(rule, dict):
+            continue
+        service = _service_entry(rule_key, rule, agents, container_names)
+        # With a zone-wide policy, an address without a door of its own is not open.
+        service["zone_default"] = bool(zone_defaults.get(service["zone"].strip().lower()))
+        door_id, kind, details = _door_for_rule(rule, groups, zone_defaults)
+        if door_id not in doors:
+            doors[door_id] = _build_door(door_id, kind, details, groups, idps_by_id)
+        service["door"] = door_id
+        services.append(service)
+
+    services.sort(key=lambda s: (s["status"] != "running", s["tag"].lower(), s["address"].lower()))
+    for service in services:
+        doors[service["door"]]["services"].append(service["id"])
+
+    # Sign-ins: only doors that make people sign in are logged by Cloudflare.
+    status = (sign_ins or {}).get("status") or "loading"
+    events = (sign_ins or {}).get("events") or []
+    hours = [{"allowed": 0, "denied": 0} for _ in range(24)]
+    recent = []
+    matched = unmatched = allowed_total = denied_total = 0
+
+    by_id = {service["id"]: service for service in services}
+    by_app = {service["app_id"]: service for service in services if service["app_id"]}
+    by_domain = {service["address"].lower(): service for service in services}
+    for service in services:
+        service["counted"] = status == "ok" and doors[service["door"]]["kind"] == "auth"
+
+    if status == "ok":
+        for event in events:
+            # Counted is what the 24 hour bars show: this clock hour and the 23 before it.
+            index = _bucket_index(event["at"], now, tz_offset_minutes)
+            if not 0 <= index < 24:
+                continue
+            service = by_app.get(event.get("app_uid")) or by_domain.get(event.get("app_domain"))
+            if service is None:
+                unmatched += 1
+                continue
+            door = doors[service["door"]]
+            matched += 1
+            reason = ""
+            if event.get("allowed"):
+                service["allowed"] += 1
+                door["allowed"] += 1
+                allowed_total += 1
+            else:
+                reason = infer_stop_reason(event, door)
+                service["denied"] += 1
+                service["reasons"][reason] = service["reasons"].get(reason, 0) + 1
+                door["denied"] += 1
+                door["reasons"][reason] = door["reasons"].get(reason, 0) + 1
+                denied_total += 1
+            hours[23 - index]["allowed" if event.get("allowed") else "denied"] += 1
+            if len(recent) < RECENT_LIMIT:
+                email = event.get("email") or ""
+                recent.append({
+                    "key": event.get("ray_id") or "|".join([_iso(event["at"]), email, service["id"]]),
+                    "at": _iso(event["at"]),
+                    "who": email or event.get("ip") or "",
+                    "allowed": bool(event.get("allowed")),
+                    "service": service["id"],
+                    "door": door["id"],
+                    "reason": reason,
+                    "can_add": reason == "list" and door["editable"] and "@" in email,
+                })
+
+    door_list = sorted(doors.values(), key=lambda d: (_DOOR_ORDER.get(d["kind"], 9), d["name"].lower(), d["id"]))
+
+    options = [{"id": "", "kind": "open", "name": "", "system": False, "empty": False}]
+    for group_id in sorted(groups, key=lambda g: str((groups[g] or {}).get("display_name") or g).lower()):
+        group = groups[group_id]
+        if not isinstance(group, dict) or group.get("hide_from_ui"):
+            continue
+        described = describe_policies(effective_access_policies(group))
+        options.append({
+            "id": group_id,
+            "kind": "public" if described["public"] else "auth",
+            "name": str(group.get("display_name") or group_id),
+            "system": is_system_access_group(group_id, group),
+            # A door without rules cannot be put in front of anything.
+            "empty": described["empty"],
+        })
+    options.sort(key=lambda o: (_DOOR_ORDER.get(o["kind"], 9), o["name"].lower()))
+
+    for service in services:
+        del service["app_id"]
+
+    running = sum(1 for s in services if s["status"] == "running")
+    return {
+        "generated_at": _iso(now),
+        "doors": door_list,
+        "services": services,
+        "options": options,
+        "totals": {
+            "services": len(services),
+            "running": running,
+            "stopped": len(services) - running,
+            "open": sum(1 for s in services if doors[s["door"]]["kind"] in ("open", "public")),
+            "asking": sum(1 for s in services if doors[s["door"]]["kind"] not in ("open", "public")),
+        },
+        "sign_ins": {
+            "status": status,
+            "window_hours": (sign_ins or {}).get("window_hours") or 24,
+            "truncated": bool((sign_ins or {}).get("truncated")),
+            "fetched_at": _iso((sign_ins or {}).get("fetched_at")),
+            "total": matched,
+            "allowed": allowed_total,
+            "denied": denied_total,
+            "unmatched": unmatched,
+            "hours": hours,
+            "recent": recent,
+        },
+    }
