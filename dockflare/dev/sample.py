@@ -38,6 +38,9 @@ import shutil
 import sys
 import tempfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sample_account  # noqa: E402  pylint: disable=wrong-import-position
+
 DOCKFLARE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 SCENARIOS = {
@@ -51,6 +54,7 @@ SCENARIOS = {
     "setup": "a fresh install: the setup wizard",
     "warp": "like full, with your own devices: an address only they can open and two containers shared privately",
     "nodevices": "like warp, but the API token may not read devices, their settings or device checks",
+    "account": "like warp, with a Cloudflare account full of things that were made outside DockFlare",
 }
 
 # The sign-in page of the "login" scenario accepts these.
@@ -97,7 +101,9 @@ class Cloudflare:
     It keeps the things the gate view changes: Access applications, reusable
     Access policies, device checks and the routes of privately shared
     containers, so a change can be read back the way it can at Cloudflare.
-    Everything else gets a fixed answer.
+    It also holds what the gate reads of the whole account: tunnels and their
+    public hostnames, DNS records, Worker routes, service tokens and device
+    profiles. Everything else gets a fixed answer.
     """
 
     def __init__(self):
@@ -118,6 +124,17 @@ class Cloudflare:
         self.routes = {}          # address routes by id
         self.name_routes = {}     # name routes by id
         self.names_refused = False  # name routes are not taken
+        self.tunnels = []         # every tunnel of the account, DockFlare's own included
+        self.deleted_tunnels = []  # tunnels that were deleted
+        self.connectors = []      # WARP Connectors
+        self.configs = {}         # what each tunnel keeps at Cloudflare, by tunnel id; None when it keeps nothing there
+        self.dns = {}             # DNS records by zone id
+        self.worker_routes = {}   # Worker routes by zone id
+        self.worker_domains = []  # names a Worker answers directly
+        self.tokens = []          # service tokens, without their secrets
+        self.idps = []            # sign-in methods, as the account lists them
+        self.profiles = []        # device profiles besides the default one
+        self.refused = set()      # parts of the account the token may not read: see sample_account.PARTS
 
     def changes(self):
         """The changes DockFlare asked for so far: (method, path below the account)."""
@@ -134,6 +151,8 @@ class Cloudflare:
 
         if method != "GET" and self.fail_writes:
             return 500, _failure(1000, "simulated failure")
+        if method == "GET" and self._refused(path):
+            return 403, _failure(10000, "Authentication error")
         for name, kept in (("apps", self.apps), ("policies", self.policies)):
             collection = "/accounts/%s/access/%s" % (ACCOUNT, name)
             if path == collection or path.startswith(collection + "/"):
@@ -153,9 +172,16 @@ class Cloudflare:
             ]
             if path == "/zones":
                 return 200, _success(zones, result_info=_one_page(len(zones)))
+            wanted = path.split("/")[2]
+            if path.endswith("/dns_records"):
+                records = [dict(row, zone_id=wanted) for row in self.dns.get(wanted, [])
+                           if (not params.get("name") or row["name"] == str(params["name"]).lower())
+                           and (not params.get("type") or row["type"] == params["type"])]
+                return 200, _success(records, result_info=_one_page(len(records)))
             if "/dns_records" in path:
                 return 200, _success([], result_info=_one_page(0))
-            wanted = path.split("/")[2]
+            if path.endswith("/workers/routes"):
+                return 200, _success(self.worker_routes.get(wanted, []))
             return 200, _success(next((zone for zone in zones if zone["id"] == wanted), zones[0]))
 
         if path.endswith("/access/logs/access_requests"):
@@ -170,17 +196,40 @@ class Cloudflare:
             return 200, _success(rows[: min(int(params.get("limit") or 25), self.log_page)])
 
         if "/cfd_tunnel" in path:
-            tunnel = {"id": TUNNEL, "name": "dockflare-tunnel", "status": "healthy",
-                      "created_at": "2025-01-01T00:00:00Z", "deleted_at": None}
             if path.endswith("/cfd_tunnel"):
-                return 200, _success([tunnel], result_info=_one_page(1))
+                rows = self.deleted_tunnels if str(params.get("is_deleted")).lower() == "true" else self.tunnels
+                if params.get("name"):
+                    rows = [row for row in rows if row["name"] == params["name"]]
+                return 200, _success(rows, result_info=_one_page(len(rows)))
+            wanted = path.split("/cfd_tunnel/", 1)[1].split("/")[0]
+            tunnel = next((row for row in self.tunnels if row["id"] == wanted), None)
+            if tunnel is None:
+                return 404, _failure(1003, "Tunnel not found")
             if path.endswith("/connections"):
                 return 200, _success([])
             if path.endswith("/configurations"):
-                return 200, _success({"config": {"ingress": []}})
+                # A tunnel that is run from a file on its own machine has nothing stored here.
+                kept = self.configs.get(wanted, {"config": {"ingress": []}})
+                return 200, _success(dict(kept, tunnel_id=wanted) if kept else {"tunnel_id": wanted, "config": None})
             return 200, _success(tunnel)
+        if path.endswith("/warp_connector"):
+            return 200, _success(self.connectors, result_info=_one_page(len(self.connectors)))
+        if path.endswith("/workers/domains"):
+            return 200, _success(self.worker_domains)
+        if path.endswith("/access/service_tokens"):
+            return 200, _success(self.tokens, result_info=_one_page(len(self.tokens)))
+        if path.endswith("/access/identity_providers"):
+            return 200, _success(self.idps, result_info=_one_page(len(self.idps)))
 
         return 200, _success([], result_info=_one_page(0))
+
+    def _refused(self, path):
+        """True when this read is of a part the token is not allowed to see."""
+        endings = {"tunnels": ("/cfd_tunnel",), "connectors": ("/warp_connector",), "dns": ("/dns_records",),
+                   "workers": ("/workers/routes", "/workers/domains"), "apps": ("/access/apps",),
+                   "tokens": ("/access/service_tokens",), "idps": ("/access/identity_providers",),
+                   "routes": ("/teamnet/routes",), "profiles": ("/devices/policy", "/devices/policies")}
+        return any(path.endswith(ending) for part in self.refused for ending in endings.get(part, ()))
 
     def _zero_trust(self, method, path, params, body):
         """Devices, their settings, device checks and private routes. None for any other path."""
@@ -199,6 +248,10 @@ class Cloudflare:
             if path == "/devices/settings":
                 return 200, _success({"gateway_proxy_enabled": self.proxy["tcp"],
                                       "gateway_udp_proxy_enabled": self.proxy["udp"], "use_zt_virtual_ip": False})
+            if path == "/devices/policy":
+                return 200, _success(sample_account.default_profile(self.split_exclude, self.split_include))
+            if path == "/devices/policies":
+                return 200, _success(self.profiles, result_info=_one_page(len(self.profiles)))
             if path == "/devices/policy/include":
                 return 200, _success([{"address": item, "description": ""} for item in self.split_include])
             if path == "/devices/policy/exclude":
@@ -707,7 +760,7 @@ class World:
             raise ValueError("Unknown scenario %r. Known: %s" % (scenario, ", ".join(SCENARIOS)))
         import app as app_package
         from app import cloudflared_agent_state, tunnel_state
-        from app.core import access_log, private_access, state_manager, warp_status
+        from app.core import access_log, account_inventory, private_access, state_manager, warp_status
         from app.web import config_loader, routes
 
         now = datetime.datetime.now(UTC)
@@ -719,7 +772,7 @@ class World:
         cloudflare.log_page = 1000
         cloudflare.sign_ins = _door_sign_ins(now) if scenario == "doors" else _full_sign_ins(now)
         # Unless the scenario is about them: an account without devices, with Cloudflare's defaults.
-        devices_side = scenario in ("warp", "nodevices")
+        devices_side = scenario in ("warp", "nodevices", "account")
         cloudflare.devices = _devices(now) if devices_side else []
         cloudflare.device_page = 100
         cloudflare.devices_refused = scenario == "nodevices"
@@ -801,6 +854,31 @@ class World:
         cloudflare.policies = _policies_at_cloudflare(groups)
         cloudflare.routes, cloudflare.name_routes = _routes_at_cloudflare(shared)
 
+        # What the account holds as a whole. DockFlare's own tunnel, its public
+        # hostnames and their DNS records are there in every scenario.
+        cloudflare.refused = set()
+        cloudflare.tunnels = [sample_account.tunnel_row(TUNNEL, "dockflare-tunnel", now)]
+        cloudflare.deleted_tunnels, cloudflare.connectors = [], []
+        cloudflare.configs = {TUNNEL: sample_account.own_tunnel_config(rules, private_routing=bool(shared))}
+        cloudflare.dns = sample_account.own_dns(rules, TUNNEL)
+        cloudflare.worker_routes, cloudflare.worker_domains = {}, []
+        cloudflare.tokens, cloudflare.idps, cloudflare.profiles = [], [], []
+        if scenario == "account":
+            account = sample_account.build(now, ZONE_ORG, IDP_GOOGLE, IDP_PIN, DEVICE_CHECK, SPLIT_EXCLUDE)
+            cloudflare.tunnels += account["tunnels"]
+            cloudflare.deleted_tunnels, cloudflare.connectors = account["deleted"], account["connectors"]
+            cloudflare.configs.update(account["configs"])
+            for zone_id, records in account["dns"].items():
+                cloudflare.dns.setdefault(zone_id, []).extend(records)
+            cloudflare.worker_routes, cloudflare.worker_domains = account["worker_routes"], account["worker_domains"]
+            cloudflare.apps.update(account["apps"])
+            cloudflare.routes.update(account["routes"])
+            cloudflare.tokens, cloudflare.idps, cloudflare.profiles = account["tokens"], account["idps"], account["profiles"]
+            rnd = random.Random(5)
+            for minutes_ago, app_uid, domain, who, allowed, connection in account["sign_ins"]:
+                cloudflare.sign_ins.append(_sign_in_row(now, minutes_ago, app_uid, domain, who, allowed, connection, rnd))
+            cloudflare.sign_ins.sort(key=lambda row: row["created_at"], reverse=True)
+
         with state_manager.state_lock:
             state_manager.state_extensions.pop(private_access.STATE_KEY, None)
             if shared:
@@ -812,6 +890,7 @@ class World:
                 store.update(content)
         access_log.forget_cached()
         warp_status.forget_cached()
+        account_inventory.forget_cached()
         private_access.forget_retries()
 
         tunnel_state.update({"id": TUNNEL, "name": "dockflare-tunnel", "token": "x" * 40,

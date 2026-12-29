@@ -48,7 +48,7 @@ const SCREENS = [
     { name: 'wide-dark', width: 1440, height: 900, theme: 'dark' },
     { name: 'phone-light', width: 390, height: 844, theme: 'light' },
 ];
-const DASHBOARDS = ['full', 'doors', 'nolog', 'empty', 'big', 'hostile', 'warp', 'nodevices'];
+const DASHBOARDS = ['full', 'doors', 'nolog', 'empty', 'big', 'hostile', 'warp', 'nodevices', 'account'];
 
 let failures = 0;
 function report(ok, what, detail) {
@@ -307,6 +307,136 @@ async function checkDevices(browser) {
     await phone.context().close();
 }
 
+// The whole Cloudflare account: what was made outside DockFlare is shown, and only shown.
+async function checkAccount(browser) {
+    const HOOK_KEY = 'k3y0000example0000not0000real0000';
+    const page = await openPage(browser, SCREENS[0]);
+    const dock = '#gate [data-g="dock"]';
+    const text = (selector) => page.evaluate((sel) => {
+        const el = document.querySelector(sel);
+        return el ? el.textContent.replace(/\s+/g, ' ').trim() : '';
+    }, selector);
+    try {
+        const model = await load(page, 'account');
+        const made = model.services.filter((service) => service.source === 'cloudflare');
+        report(made.length === 12, 'account: twelve entries come from the rest of the account', String(made.length));
+
+        const lead = await text('#gate [data-g="lead"]');
+        report(/At Cloudflare: /.test(lead) && /not connected/.test(lead) && /deleted tunnel/.test(lead),
+            'account: the lead says what is wrong at Cloudflare', lead.slice(-160));
+        const bad = await page.locator('#gate .g-row .g-pick[data-id^="cf:"] ~ .g-ad small.bad').count();
+        const stopped = made.filter((service) => service.status !== 'running').length;
+        report(bad === stopped, 'account: every entry that leads nowhere says why, in red', bad + ' of ' + stopped);
+
+        // The account pane: tunnels, what needs a look, what goes around Cloudflare, leftovers.
+        await page.locator('#gate [data-g="lead"] [data-act="account"]').click();
+        await page.waitForTimeout(200);
+        const pane = {
+            title: await text(dock + ' h2'),
+            tunnels: await page.locator(dock + ' .g-tuns li').count(),
+            down: await page.locator(dock + ' .g-tuns li.down').count(),
+            idle: await page.locator(dock + ' .g-tuns li.idle').count(),
+            finds: await page.locator(dock + ' .g-finds:not(.quiet) li').count(),
+            leftovers: await page.locator(dock + ' .g-finds.quiet li').count(),
+            outside: await page.locator(dock + ' .g-devs li').count(),
+        };
+        report(pane.title === 'Your Cloudflare account' && pane.tunnels === 5 && pane.down === 1 && pane.idle === 1,
+            'account: the pane lists every tunnel and which are down', JSON.stringify(pane));
+        report(pane.finds === 5 && pane.leftovers === 3 && pane.outside === 2,
+            'account: it lists what needs a look, the leftovers and the names outside Cloudflare', JSON.stringify(pane));
+        const idleLine = await text(dock + ' .g-tuns li.idle');
+        report(/never connected/.test(idleLine) && !/last seen/.test(idleLine),
+            'account: a tunnel that never connected has no "last seen"', idleLine);
+        const connector = await page.evaluate((sel) => {
+            const item = Array.from(document.querySelectorAll(sel + ' .g-tuns li')).find((li) => /home-connector/.test(li.textContent));
+            return item ? item.textContent.replace(/\s+/g, ' ').trim() : '';
+        }, dock);
+        report(/WARP Connector/.test(connector) && /1 private network/.test(connector) && !/n\/a/.test(connector),
+            'account: the WARP Connector is listed with the network it carries', connector);
+        report(await fits(page) === '', 'account: the pane fits the screen', await fits(page));
+
+        // From a finding straight to the entry it is about.
+        await page.locator(dock + ' .g-finds button[data-id="cf:intranet.example.org"]').click();
+        await page.waitForTimeout(200);
+        const intranet = await text(dock + ' .g-dl');
+        report(/The tunnel office-tunnel is not connected/.test(intranet) && /Nothing answers at this address/.test(intranet),
+            'account: a finding opens the entry and says why it does not answer', intranet.slice(0, 140));
+        const rules = await page.locator(dock + ' .g-rules li').count();
+        const short = await text(dock + ' .g-dr');
+        report(rules === 3 && /short version/.test(short) && /on a device that passes/.test(short),
+            'account: rules that differ are spelled out one by one', rules + ' rules');
+
+        // An address with a key that ran out, and a part with a door of its own.
+        await pick(page, 'cf:books.example.org');
+        const books = await text(dock + ' .g-dl');
+        report(/Leads to\s*http:\/\/books:8083/.test(books) && /nas-tunnel . 4 connections \(ARN02, CPH01\)/.test(books)
+            && /Access application\s*Books/.test(books), 'account: an address shows where it leads, its tunnel and its application',
+            books.slice(0, 200));
+        report(/The key .old-script. ran out/.test(books), 'account: a key that ran out is called out');
+        report(/Made at Cloudflare, outside DockFlare/.test(books), 'account: it says the address was made outside DockFlare');
+        const doorButtons = await page.locator(dock + ' button[data-act="door"]').count();
+        const editButton = await page.locator(dock + ' [data-act="edit"]').count();
+        report(doorButtons === 0 && editButton === 0, 'account: such an address offers no door to switch to and no editing',
+            doorButtons + ' door buttons, ' + editButton + ' edit buttons');
+        await page.locator(dock + ' .g-reach button[data-act="pick"]').click();
+        await page.waitForTimeout(200);
+        const hook = await text(dock);
+        const chips = await page.locator(dock + ' .g-steps .g-chip').allTextContents();
+        report(/Only from these networks/.test(hook) && chips.join(' ') === '198.51.100.0/24 203.0.113.0/24',
+            'account: a part of an address shows its own door, with the networks it lets through', chips.join(' '));
+        report(await page.locator(dock + ' a[data-fid="open"]').count() === 0,
+            'account: an address with a hidden part has no link to open');
+        const everything = await page.evaluate(() => document.documentElement.outerHTML);
+        report(!everything.includes(HOOK_KEY) && !everything.includes(HOOK_KEY.slice(0, 12)),
+            'account: a key in an address is nowhere on the page');
+
+        // A private network behind the WARP Connector.
+        await pick(page, 'net:route-home-0001');
+        const home = await text(dock + ' .g-dl');
+        const needs = await page.locator(dock + ' .g-needs > li').count();
+        report(/192\.168\.10\.0\/24/.test(home) && /Carried through home-connector/.test(home) && /WARP Connector home-connector/.test(home),
+            'account: a private network says what carries it', home.slice(0, 160));
+        report(needs === 6 && /Laptops/.test(home) && /Never used: an earlier profile/.test(home) && /The default device profile/.test(home),
+            'account: every device profile says whether it carries the network', needs + ' lines');
+        await page.locator('#gate [data-act="devices"]').first().click();
+        await page.waitForTimeout(200);
+        const devices = await text(dock);
+        report(/Who may enrol a device: everyone @example\.com/.test(devices) && /192\.168\.10\.0\/24/.test(devices),
+            'account: the devices pane names who may enrol and lists the network', devices.slice(0, 120));
+
+        // Finding things by the tunnel they go through.
+        await page.locator('#gate input[type="search"], #gate [data-g="find"]').first().fill('nas-tunnel');
+        await page.waitForTimeout(300);
+        const found = await page.locator('#gate .g-pick[data-id]').count();
+        const expected = made.filter((service) => service.tunnel === 'nas-tunnel').length;
+        report(found === expected && expected > 0, 'account: searching for a tunnel finds what goes through it', found + ' of ' + expected);
+
+        const changes = await changesAsked(page);
+        report(changes.length === 0, 'account: nothing at Cloudflare was changed', changes.join(', '));
+        report(page.problems.length === 0, 'account: no errors on the page', page.problems.slice(0, 3).join('; '));
+    } catch (error) {
+        report(false, 'account', error.message.split('\n')[0]);
+    }
+    await page.context().close();
+
+    // The same on a phone: the pane and an entry fit the screen.
+    const phone = await openPage(browser, SCREENS[1]);
+    try {
+        await load(phone, 'account');
+        await phone.locator('#gate [data-g="aside"] [data-act="account"]').click();
+        await phone.waitForTimeout(200);
+        report(await fits(phone) === '', 'account, phone: the pane fits the screen', await fits(phone));
+        await pick(phone, 'cf:intranet.example.org');
+        report(await fits(phone) === '', 'account, phone: an entry with its rules fits the screen', await fits(phone));
+        await pick(phone, 'net:route-home-0001');
+        report(await fits(phone) === '', 'account, phone: a private network fits the screen', await fits(phone));
+        report(phone.problems.length === 0, 'account, phone: no errors on the page', phone.problems.slice(0, 3).join('; '));
+    } catch (error) {
+        report(false, 'account, phone', error.message.split('\n')[0]);
+    }
+    await phone.context().close();
+}
+
 async function checkKeyboard(browser) {
     const page = await openPage(browser, SCREENS[0]);
     try {
@@ -483,6 +613,7 @@ async function checkSetup(browser) {
         }
         await checkDoorSwitch(browser);
         await checkDevices(browser);
+        await checkAccount(browser);
         await checkKeyboard(browser);
         await checkSignIn(browser);
         await checkSignInMotion(browser);

@@ -382,7 +382,7 @@ class DevicesOverviewTest(SampleCase):
     def test_the_gate_shows_the_devices_and_what_only_they_reach(self):
         model = self.overview()
         self.assertEqual(model["totals"], {"services": 8, "running": 7, "stopped": 1, "open": 3, "asking": 5,
-                                           "unknown": 0, "private": 2})
+                                           "unknown": 0, "private": 2, "limited": 0, "closed": 0, "networks": 0})
         block = model["warp"]
         self.assertEqual((block["status"], block["count"], block["team"]), ("ok", 3, "hjemme"))
         self.assertEqual([device["name"] for device in block["devices"]], ["MacBook", "iPhone", "iPad"])

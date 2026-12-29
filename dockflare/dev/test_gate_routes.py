@@ -72,7 +72,8 @@ class OverviewRouteTest(SampleWorldCase):
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         model = response.get_json()
         self.assertEqual(model["totals"], {"services": 14, "running": 13, "stopped": 1,
-                                           "open": 2, "asking": 6, "unknown": 6, "private": 0})
+                                           "open": 2, "asking": 6, "unknown": 6, "private": 0,
+                                           "limited": 0, "closed": 0, "networks": 0})
         self.assertEqual(model["tunnel"], {"state": "running", "name": "dockflare-tunnel"})
         self.assertTrue(model["csrf"])
         self.assertEqual(model["unshared"]["total"], 16)
@@ -91,10 +92,12 @@ class OverviewRouteTest(SampleWorldCase):
         services = {service["id"]: service for service in self.overview()["services"]}
         self.assertEqual(services["blog.example.org"]["door"], "zone:example.org")
         # Asked once per zone that has an address without a door of its own.
-        self.assertEqual(sorted(params.get("domain") for params in self.asked("/access/apps")),
-                         ["*.example.com", "*.example.org"])
+        # (The read of the whole account lists the applications too, without naming a domain.)
+        def lookups():
+            return sorted(params["domain"] for params in self.asked("/access/apps") if params.get("domain"))
+        self.assertEqual(lookups(), ["*.example.com", "*.example.org"])
         self.overview()
-        self.assertEqual(len(self.asked("/access/apps")), 2)
+        self.assertEqual(len(lookups()), 2)
 
     def test_the_sign_in_log_is_read_once_and_then_reused(self):
         first = self.overview()
