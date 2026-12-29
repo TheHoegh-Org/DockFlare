@@ -6,7 +6,39 @@ The DockFlare Web UI is a powerful tool for managing, monitoring, and configurin
 
 The first page you see after logging in is the main dashboard. This is your central hub for viewing the state of all your managed services.
 
-*   **Managed Ingress Rules Table:** This table lists every ingress rule that DockFlare is managing, whether it comes from a Docker container or was created manually.
+### The Gate
+
+The top of the dashboard is one picture of everything that can be reached. It reads from left to right: the internet and your own devices, the gate at Cloudflare, your containers.
+
+*   **Doors:** Every address is drawn behind its door. A door is what a visitor meets at Cloudflare before reaching the container: an Access Group, a zone default policy, or nothing at all. An address without a door is shown as *Open to everyone*.
+*   **Three checks:** A door can ask up to three things, always in this order: *Where are you?* (a country rule), *Who are you?* (the sign-in method) and *Are you on the list?* (the e-mail addresses and domains that are allowed). Click a check to see what that door asks.
+*   **Sign-ins:** A path is as wide as the number of sign-ins that were let in during the last 24 hours. Stopped sign-ins are marked at the check that most likely stopped them, and *Who is knocking* lists the most recent ones. A hollow path means that nothing is counted there: the door does not ask anyone to sign in, or its rules cannot be read.
+*   **Choosing an address:** Click an address to see its container, its door and the people on its list. From there you can open the address, switch it to another door, or edit the door. Switching asks for confirmation and is sent to Cloudflare right away. For a rule that comes from Docker labels this is a UI override, exactly as if you had used "Manage Rule".
+*   **Warnings:** What needs attention is written above the picture, each with a button that shows the address in question: a stopped container whose address still leads in, a door that Cloudflare has not confirmed, or a door whose Access Group no longer exists or has no rules.
+*   **Search and keyboard:** `Ctrl+K` moves to the search field, and typing narrows the picture to the matching containers and addresses. `Escape` clears the search. Every address, check and button can be reached with `Tab`.
+*   **Small screens:** On a narrow screen the picture is replaced by a list with the same content.
+
+**Seeing sign-ins needs one more token permission.** The numbers come from Cloudflare's Access authentication log. If DockFlare's API token may not read it, the gate says so and draws the picture without numbers. Add `Account:Access: Audit Logs:Read` to the token to see them.
+
+**What the gate cannot show.** For an address that follows a zone default policy, or that has an access rule of its own instead of an Access Group, the gate shows that the rule is there but not what it asks. You can still give such an address one of the doors.
+
+### Your Devices and Private Sharing
+
+Below the internet, the gate shows a second way in, in a colour of its own: *Your devices*. These are the phones and computers that run the Cloudflare One client (WARP) and are signed in to your Zero Trust team. Click *Devices and private sharing* to see them, what they still need, what they reach and what you could share with them.
+
+*   **Sharing a container privately:** Under *Share a container privately*, click *Share* next to a container and confirm. The container gets no address on the internet. DockFlare adds a route for the container's Docker address to its tunnel at Cloudflare, and Cloudflare only carries devices along it that are enrolled in your team. DockFlare also asks Cloudflare for a private name, `<container>.<network>` (for example `postgres.cloudflare-net`), so that there is something to type that stays the same when Docker gives the container a new address. If Cloudflare does not take the name, the container is reached by its address and the gate says so.
+*   **The route follows the container:** When a shared container stops, DockFlare takes its route away, because Docker may hand the address to another container. When the container runs again, the route comes back for the address it then has. This happens within a second or two of the Docker event; if an event is missed, within about 20 seconds.
+*   **Stopping:** Choose the container in the gate and click *Nobody: stop sharing*. DockFlare removes its routes at Cloudflare. If Cloudflare does not confirm that they are gone, the container stays listed as *being closed* and DockFlare keeps trying; it is never shared again by itself.
+*   **The door "Only my devices":** A door for an address that is on the internet. Besides a sign-in, it asks whether the visitor's device is enrolled in your team with the client switched on, and stops everyone else. DockFlare creates the device check it needs at Cloudflare the first time you choose the door. The door is built in and cannot be edited.
+*   **Before it works on a device:** The gate lists what has to be in place at Cloudflare and marks each point as in place, to do or not checked: the Cloudflare One client is on and signed in to your team; the Gateway proxy is on (TCP for addresses, UDP as well for private names); and the Split Tunnels of your default device profile let the container's addresses, and the range private names are answered from, go through the client. Where something has to change, the gate shows the exact entries to remove and to add. DockFlare does not change your device profile itself.
+
+**What to know before you share.** A shared container is reachable from every device enrolled in your team, on every port the container listens on, not only the ports shown. To narrow that down, add a Gateway network policy at Cloudflare. Only containers on the Docker network of the `cloudflared` container DockFlare runs itself can be shared; a container on another network has to be connected to that network first. With an external `cloudflared`, private sharing is off. DockFlare's own container and the tunnel's container cannot be shared. The checks look at your default device profile only, not at custom profiles.
+
+**Token permissions.** Sharing itself uses `Account:Cloudflare Tunnel:Write`, which DockFlare needs anyway. To list your devices and to check the Gateway proxy and the Split Tunnels, add `Account:Zero Trust:Read`. To let DockFlare create the device check for "Only my devices", make that `Account:Zero Trust:Write`; with read access only, first create a device check of the type *Gateway* at Cloudflare yourself and then choose the door. To read the range private names are answered from, add `Account:Cloudflare One Networks:Read`. Without these the gate still works and says what it could not check.
+
+### Rules and Logs
+
+*   **Managed Ingress Rules Table:** Below the gate, this table lists every ingress rule that DockFlare is managing, whether it comes from a Docker container or was created manually.
     *   **Hostname:** The public hostname of the service.
     *   **Service:** The internal destination URL.
     *   **Source:** Indicates if the rule is from `Docker` or was created `Manually` in the UI.

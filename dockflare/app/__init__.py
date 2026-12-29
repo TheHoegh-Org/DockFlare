@@ -228,6 +228,10 @@ def create_app():
     app_instance = Flask(__name__)
     main_js_path = os.path.join(app_instance.static_folder, "js", "main.js")
     main_js_version = get_static_asset_version(main_js_path)
+    asset_versions = {
+        name: get_static_asset_version(os.path.join(app_instance.static_folder, *name.split("/")))
+        for name in ("css/shell.css", "css/gate.css", "css/entry.css", "js/gate.js", "fonts/plex.css")
+    }
     app_instance.secret_key = os.urandom(24)
     app_instance.config['PREFERRED_URL_SCHEME'] = 'http'
     app_instance.config['APP_VERSION'] = config.APP_VERSION
@@ -314,6 +318,7 @@ def create_app():
         return {
             "app_version": config.APP_VERSION,
             "main_js_version": main_js_version,
+            "asset_versions": asset_versions,
         }
 
     app_instance.reconciliation_info = {
@@ -335,6 +340,10 @@ def create_app():
         app_instance.register_blueprint(web_routes.bp)
         csrf.exempt(web_routes.auth_callback)
         logging.info("Web blueprint registered.")
+
+        from .web.gate_routes import gate_bp
+        app_instance.register_blueprint(gate_bp)
+        logging.info("Gate view blueprint registered.")
 
         from .web.api_v2_routes import api_v2_bp
         

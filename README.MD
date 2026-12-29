@@ -45,6 +45,8 @@ The result is a set-it-and-forget-it workflow with a fully localized native expe
 ## Core Capabilities
 
 - **Automatic service discovery** from Docker labels.
+- **Gate View Dashboard**: one picture of every published address, the door Cloudflare Access puts in front of it, and the last 24 hours of sign-ins.
+- **Your Own Devices (Cloudflare One client / WARP)**: share a container with the phones and computers enrolled in your Zero Trust team without giving it an address on the internet, and put a door in front of a public address that only those devices pass.
 - **Sovereign Email Suite**: A fully self-hosted email system using Cloudflare Email Routing as a stateless delivery layer with local data sovereignty.
 - **Multi-Domain Email Support**: Manage inbound and outbound email for an unlimited number of domains simultaneously.
 - **PWA-Ready Webmail**: Modern, installable Vue 3 webmail client with offline support and desktop/mobile push notifications.
@@ -58,6 +60,53 @@ The result is a set-it-and-forget-it workflow with a fully localized native expe
 - **Multi-Host Operation** through a master and lightweight agents.
 - **Secure Agent Communication** via Cloudflare Zero Trust service tokens.
 - **Backup & Restore** of encrypted configuration, runtime state, and email data.
+
+## The Gate View
+
+The dashboard opens with one picture of everything that can be reached: every address published on the internet, the door in front of it, what Cloudflare Access let in or stopped during the last 24 hours, and what only your own devices reach.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/gate_view_dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="images/gate_view_light.png">
+    <img src="images/gate_view_light.png" alt="The DockFlare dashboard: eight addresses drawn behind the doors Cloudflare Access puts in front of them, with the sign-ins of the last 24 hours, and two containers that only the owner's devices reach" />
+  </picture>
+</p>
+
+- **Every address is drawn behind its door.** A door is what a visitor meets at Cloudflare before reaching the container. Its checks are shown as three questions: where are you, who are you, and are you on the list. An address without a door is drawn as open to everyone.
+- **Sign-ins come from Cloudflare's Access log.** A path is as wide as the number of sign-ins that were let in, and a stopped sign-in is marked at the check that most likely stopped it. This needs one optional token permission (see [Prerequisites](#prerequisites)); without it the same picture is drawn without numbers.
+- **Choose an address to see and change who can reach it.** The door is switched with one click, after a confirmation, and the change is sent to Cloudflare right away. Someone who was stopped for not being on the list can be let in from the list of recent sign-ins.
+- **What needs attention is said in words above the picture**: a stopped container whose address still leads in, a door Cloudflare has not confirmed, a door whose Access Group no longer exists or has no rules.
+- **It works without a mouse and on a phone.** `Ctrl+K` finds a container or an address, every part can be reached with the keyboard, and on a narrow screen the picture becomes a list.
+
+![Choosing who can reach an address](images/gate_view_door.png)
+
+The table of ingress rules and the live log are still on the page, below the gate.
+
+### Your own devices (Cloudflare One client / WARP)
+
+The gate has a second way in, drawn in its own colour below the internet: the phones and computers that run the Cloudflare One client (WARP) and are signed in to your Zero Trust team. DockFlare uses them in two ways.
+
+- **Share a container privately.** A container you share this way gets no address on the internet. DockFlare adds a route for it to its tunnel at Cloudflare, and only your enrolled devices are carried along it. On a device, the container answers on its Docker address and, when Cloudflare takes the name, on `<container>.<network>` (for example `postgres.cloudflare-net:5432`). When the container stops, the route is withdrawn; when it is back, the route follows it to its new address. To stop sharing is one click.
+- **The door "Only my devices".** One more door for an address that is on the internet. Besides a sign-in, it asks whether the visitor's device is enrolled in your team with the client switched on. From any other device the visitor is stopped, whoever they are.
+
+![A container shared privately, with what its door asks and what a device still needs](images/gate_view_private.png)
+
+**Before it works on a device**, three things have to be in place at Cloudflare. The gate checks them and says which are missing, with the exact entries to change:
+
+1. The device runs the Cloudflare One client and is signed in to your team.
+2. The Gateway proxy is on, for TCP, and for UDP if private names are to work.
+3. The device profile's Split Tunnels let the container's addresses through the client. A new profile leaves every private range outside, `172.16.0.0/12` among them, and that is where Docker's networks are. Private names also need the range Cloudflare answers them from. That range differs between accounts (older ones use `100.80.0.0/16`, which a new profile leaves outside as well), so the gate reads it and says whether anything has to change.
+
+![The panel about your devices: which are enrolled, what they still need, what they reach and what could be shared](images/gate_view_devices.png)
+
+**What to know before you share:**
+
+- A shared container is reachable from every device enrolled in your team, on every port it listens on. To narrow that down, add a Gateway network policy at Cloudflare.
+- Only containers on the Docker network of the `cloudflared` container DockFlare runs itself can be shared (`cloudflare-net` by default). With an external `cloudflared`, private sharing is off. DockFlare itself and the tunnel's container are never shared.
+- A route follows its container within a second or two of the Docker event. If an event is missed, it can point at the address the container just left for up to about 20 seconds.
+- The checks read your default device profile. Custom device profiles are not looked at.
+- This part is new. It was built against Cloudflare's API reference and tried on stand-ins for Docker and Cloudflare, and the Docker half on a real Docker daemon. It has not yet been run against a live Cloudflare account.
 
 ## Architecture Overview
 
@@ -116,6 +165,13 @@ For full setup documentation, use the project docs site:
     * `Account:Access: Service Tokens:Write`
     * `Zone:Zone:Read`
     * `Zone:DNS:Write`
+
+    **To see sign-ins in the Gate View, add this optional permission:**
+    * `Account:Access: Audit Logs:Read`
+
+    **To see your devices in the Gate View, add these optional permissions.** Sharing a container privately works without them: it uses `Account:Cloudflare Tunnel:Write`, which is in the list above.
+    * `Account:Zero Trust:Read`, to list the enrolled devices and to check the Gateway proxy and the Split Tunnels. Use `Account:Zero Trust:Write` instead if DockFlare is to create the device check for the door "Only my devices"; with read access only, create a device check of the type *Gateway* at Cloudflare yourself first.
+    * `Account:Cloudflare One Networks:Read`, to read the range private names are answered from.
 
     **For optional DockFlare Email features, add these additional permissions:**
     * `Workers Scripts:Write`
@@ -408,6 +464,14 @@ docker compose up -d
 ```bash
 curl http://localhost:5000/ping
 curl http://localhost:5000/api/v2/overview
+```
+
+- Work on the web UI without Docker or Cloudflare. [`dockflare/dev/`](dockflare/dev/) holds the tests of the Gate View and a preview that runs the real web application on sample data:
+
+```bash
+pip install -r dockflare/requirements.txt
+python -m unittest discover -s dockflare/dev -p "test_*.py"
+python dockflare/dev/preview.py        # http://127.0.0.1:5055
 ```
 
 ## Documentation Map

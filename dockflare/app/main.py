@@ -90,6 +90,10 @@ def run_all_background_tasks():
         agent_status_updater_thread = threading.Thread(target=periodic_agent_status_updater, name="AgentStatusUpdater", daemon=True)
         threads_to_start.append(agent_status_updater_thread)
 
+        # Containers shared with the account's own devices: their routes follow the containers' addresses.
+        from app.core import private_access
+        threads_to_start.append(threading.Thread(target=private_access.sync_loop, args=(stop_event,), name="PrivateAccessSync", daemon=True))
+
     if notification_health_thread is None or not notification_health_thread.is_alive():
         notification_health_thread = threading.Thread(
             target=periodic_notification_health_monitor,

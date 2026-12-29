@@ -659,6 +659,11 @@ function connectStateUpdateSource() {
             return;
         }
 
+        // Other views on the page (the gate view on the dashboard) refresh on the same signal.
+        if (event.data.trim().length > 0) {
+            document.dispatchEvent(new CustomEvent('df:state-update'));
+        }
+
         if (event.data === 'update') {
             scheduleServicesSnapshotRefresh();
             return;
@@ -1426,6 +1431,53 @@ async function openEditAccessGroupModal(groupId, details) {
     }
 
     modal.showModal();
+}
+
+// The dashboard's gate view hands a door over for editing: it leaves the door's id,
+// and possibly one e-mail address to add, in sessionStorage and opens this page.
+// The address is only put into the form; nothing is saved until the form is.
+async function openAccessGroupFromGate() {
+    let request = null;
+    try {
+        request = JSON.parse(sessionStorage.getItem('df.policies.open') || 'null');
+        sessionStorage.removeItem('df.policies.open');
+    } catch (error) {
+        request = null;
+    }
+    if (!request || typeof request.group !== 'string' || !(Date.now() - request.at < 120000)) return;
+
+    const button = Array.from(document.querySelectorAll('.edit-access-group-btn'))
+        .find(candidate => candidate.dataset.groupId === request.group);
+    if (!button) return;
+    let details = null;
+    try {
+        details = JSON.parse(button.dataset.groupDetails);
+    } catch (error) {
+        return;
+    }
+
+    // The editor's sign-in method list is filled in by the page; wait for it, as a click would.
+    await (window.dfAccessGroupEditorReady || Promise.resolve());
+    await openEditAccessGroupModal(request.group, details);
+
+    const email = String(request.add_email || '').trim();
+    const field = document.getElementById('group_emails');
+    const note = document.getElementById('access_group_handover_note');
+    const modal = document.getElementById('access_group_modal');
+    if (!email || !field || !note || details.public_mode === true) return;
+    if (!/^[^\s,@]+@[^\s,@]+\.[^\s,@]+$/.test(email)) return;
+
+    const present = field.value.split(',').map(value => value.trim().toLowerCase());
+    if (!present.includes(email.toLowerCase())) {
+        field.value = field.value.trim() ? `${field.value.trim()}, ${email}` : email;
+    }
+    note.textContent = t('gate.handover_added', {email: email});
+    note.style.display = '';
+    modal.addEventListener('close', () => {
+        note.style.display = 'none';
+        note.textContent = '';
+    }, {once: true});
+    field.focus();
 }
 
 function updateManualRuleServiceFields() {

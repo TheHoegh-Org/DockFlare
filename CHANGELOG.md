@@ -2,6 +2,25 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Gate View on the Dashboard:** The dashboard now opens with one picture of everything that can be reached from the internet: every published address, the door Cloudflare Access puts in front of it (an Access Group, a zone default policy, an access rule of its own, or nothing), and the sign-ins of the last 24 hours. Choosing an address shows who can reach it and switches its door after a confirmation, and someone who was stopped for not being on a list can be let in from the list of recent sign-ins. Warnings above the picture name stopped containers whose address still leads in, doors Cloudflare has not confirmed, and doors whose Access Group is gone or has no rules. It works from the keyboard (`Ctrl+K` searches) and becomes a list on narrow screens.
+- **Sign-ins from Cloudflare's Access log:** DockFlare reads Cloudflare's Access authentication log to show who was let in and who was stopped. It only reads, keeps the answer for 45 seconds, and asks at most eight times per refresh. This needs the optional `Account:Access: Audit Logs:Read` token permission; without it the gate says so and is drawn without numbers.
+- **Your own devices in the Gate View (Cloudflare One client / WARP):** The gate has a second way in, drawn in its own colour: the phones and computers that run the Cloudflare One client and are signed in to your Zero Trust team. A panel lists them and checks what has to be in place before they reach anything: the client, the Gateway proxy, and the Split Tunnels of the default device profile, with the exact entries to remove and to add. DockFlare only reads these settings. Listing devices needs the optional `Account:Zero Trust:Read` token permission, and the range private names are answered from needs `Account:Cloudflare One Networks:Read`; without them the gate says what it could not check.
+- **Private sharing of a container with your devices:** A container can be shared from the Gate View without getting an address on the internet. DockFlare adds a route for the container's Docker address (one address, never a range) to its own tunnel, plus a private name `<container>.<network>` where Cloudflare takes it, and only devices enrolled in the Zero Trust team are carried along it. The route is withdrawn when the container stops and follows it to its new address when it is back, right after the Docker event and every 20 seconds besides; every ten minutes the routes are compared with what Cloudflare holds. To stop sharing removes the routes, and a container whose routes Cloudflare has not confirmed gone stays listed as being closed until they are. What is shared is kept in `state.json` under a key of its own. This uses the `Account:Cloudflare Tunnel:Write` permission DockFlare already needs, works for containers on the network of the `cloudflared` container DockFlare runs itself, and is off with an external `cloudflared`. It was built against Cloudflare's API reference and has not yet been run against a live Cloudflare account.
+- **The door "Only my devices":** A built-in Access Group that asks for a sign-in and for a device that is enrolled in the team with the client on (a device posture check of the type Gateway). DockFlare creates the check and the group the first time the door is chosen, which needs `Account:Zero Trust:Write`; with a device check of that type already at Cloudflare, `Account:Zero Trust:Read` is enough. A door with a device check shows it as a step of its own, and sign-ins stopped there are counted at that step.
+- **Tests and a local preview for the web UI:** [`dockflare/dev/`](dockflare/dev/) holds tests for the Gate View, a preview that runs the real web application on sample data without Docker or Cloudflare, and a browser check. None of it is part of the image.
+
+### Changed
+- **New look for the web UI:** One stylesheet restyles the navigation, cards, tables, forms and dialogs in light and dark mode, and the sign-in page and the setup wizard follow it. IBM Plex Sans is served by DockFlare itself and replaces Inter, whose font files are removed. The top bar shows the tunnel's state. `output.css` is rebuilt from the current templates.
+- **Access Group editor:** It can be opened straight from the Gate View, and its e-mail and sign-in method fields keep their width when shown.
+
+### Fixed
+- **Values in translated texts are escaped:** A value inserted into a translated text, such as a rule's path in a tooltip, ended up in the page as markup. No way to use this through DockFlare's own inputs was found.
+- **Setup wizard errors look like errors:** A failed step in the setup wizard was shown as a blue information note.
+
+
 ## [v3.1.6] - 2026-09-19
 
 ### Fixed
