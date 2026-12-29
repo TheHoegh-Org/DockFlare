@@ -10,6 +10,11 @@
  * doors that ask for a device check, and reach containers that are shared
  * privately and have no address on the internet at all.
  *
+ * With the account inventory the picture holds the whole Cloudflare account:
+ * addresses that were made at Cloudflare outside DockFlare (their tunnel, what
+ * they lead to and the Access rules in front of them) and the private networks
+ * the devices are carried to. Those are shown, and left as they are.
+ *
  * The page is re-rendered from the model on every change. Names, addresses and
  * e-mail addresses come from containers, agents and Cloudflare's log, so every
  * value is escaped before it is written into the page.
@@ -38,7 +43,8 @@
     var state = {
         model: null, byId: {}, doors: {},
         sel: null,          // the chosen service
-        pane: null,         // 'devices' while the panel shows the devices instead of a service
+        pane: null,         // 'devices' or 'account' while the panel shows that instead of a service
+        names: {},          // the name each door goes by in the picture
         want: null,         // a service to choose as soon as the model holds it
         allShare: false,    // the list of containers to share is shown in full
         chk: null,          // the check frame that was clicked: { door, key }
@@ -123,6 +129,7 @@
         state.doors = {};
         model.services.forEach(function (s) { state.byId[s.id] = s; });
         model.doors.forEach(function (d) { state.doors[d.id] = d; });
+        nameDoors(model);
         if (state.want && state.byId[state.want]) {
             select(state.want);
             state.pane = null;
@@ -130,7 +137,120 @@
         }
         if (!state.sel || !state.byId[state.sel]) state.sel = defaultSelection(model);
         if (state.chk && !state.doors[state.chk.door]) state.chk = null;
-        if (state.pane && !model.warp) state.pane = null;
+        if (state.pane === 'devices' && !model.warp) state.pane = null;
+        if (state.pane === 'account' && !model.account) state.pane = null;
+    }
+    // ---------- what was made at Cloudflare, outside DockFlare ----------
+    function acct() { return (state.model && state.model.account) || null; }
+    function isAccount(s) { return s.source === 'cloudflare' && s.kind === 'public'; }
+    // A private network the account's devices are carried to.
+    function isNetwork(s) { return s.kind === 'network'; }
+    function madeAtCloudflare(d) { return !!d && d.source === 'cloudflare'; }
+    function listEntries(list) {
+        return (list.emails || []).concat((list.domains || []).map(function (dom) { return T('list_domain', { domain: dom }); }));
+    }
+    // A door made at Cloudflare is named after what it asks, unless its makers gave every rule behind it one name.
+    function describeDoor(d) {
+        if (d.kind === 'custom') return T('door_unread');
+        if (d.kind === 'public') return T('door_cf_public');
+        if (d.kind === 'networks') return T('door_cf_networks');
+        if (d.kind === 'closed') return T('door_cf_closed');
+        var list = (d.checks || {}).list;
+        if (!list || list.everyone) return T('door_cf_everyone');
+        var entries = listEntries(list);
+        if (entries.length === 1) return T('door_cf_only', { who: entries[0] });
+        if (entries.length === 2) return joinNames(entries);
+        return TN('list_n', entries.length);
+    }
+    function methodsLabel(d) {
+        var who = (d.checks || {}).who, methods = who ? who.methods || [] : [];
+        if (!who) return '';
+        return !methods.length ? T('who_any') : methods.length === 1 ? methodName(methods[0]) : TN('who_methods', methods.length);
+    }
+    function nameDoors(model) {
+        var made = model.doors.filter(madeAtCloudflare), names = {}, zone = {};
+        // A door that only stands in front of addresses through one wildcard rule is the door for that whole domain.
+        made.forEach(function (d) {
+            var from = {};
+            d.services.forEach(function (id) {
+                var s = state.byId[id];
+                from[s && s.app && s.app.wildcard ? s.app.address : ''] = true;
+            });
+            var only = Object.keys(from);
+            if (only.length === 1 && only[0].indexOf('*.') === 0 && only[0].indexOf('/') === -1) zone[d.id] = only[0].slice(2);
+        });
+        var clash = function () {
+            var count = {};
+            made.forEach(function (d) { count[names[d.id]] = (count[names[d.id]] || 0) + 1; });
+            return function (d) { return count[names[d.id]] > 1; };
+        };
+        // Without a name of its own, a door with one application behind it and a longer list goes by that application.
+        var own = function (d) {
+            var list = (d.checks || {}).list;
+            return d.kind === 'auth' && (d.apps || []).length === 1 && list && !list.everyone && listEntries(list).length > 2
+                ? T('door_cf_app', { app: d.apps[0] }) : describeDoor(d);
+        };
+        made.forEach(function (d) { names[d.id] = zone[d.id] ? T('door_zone', { zone: zone[d.id] }) : (d.name || own(d)); });
+        // Two doors with one name: say what each asks, then how one signs in, then count them.
+        var twice = clash();
+        made.forEach(function (d) { if (twice(d) && d.name && !zone[d.id]) names[d.id] = describeDoor(d); });
+        twice = clash();
+        made.forEach(function (d) { if (twice(d) && methodsLabel(d)) names[d.id] += ' · ' + methodsLabel(d); });
+        var seen = {};
+        made.forEach(function (d) {
+            var name = names[d.id];
+            seen[name] = (seen[name] || 0) + 1;
+            if (seen[name] > 1) names[d.id] = name + ' (' + seen[name] + ')';
+        });
+        state.names = names;
+    }
+    function targetText(target) {
+        var m = /^http_status:(\d+)$/.exec(String(target || ''));
+        return m ? T('target_status', { code: m[1] }) : String(target || '');
+    }
+    // What is wrong with an address that leads nowhere, in one line.
+    function accountLine(s) {
+        var v = s.via || {};
+        if (s.state === 'down') return T('row_down', { tunnel: v.name });
+        if (s.state === 'gone') return v.name ? T('row_gone_named', { tunnel: v.name }) : T('row_gone');
+        if (s.state === 'no_rule') return T('row_no_rule', { tunnel: v.name });
+        if (s.state === 'worker') return T('row_worker', { name: v.name });
+        if (s.state === 'origin') return T('row_origin', { target: s.target });
+        return (s.tunnel ? s.tunnel + ' · ' : '') + targetText(s.target);
+    }
+    // Things at Cloudflare that look wrong, each with the address it is about where there is one.
+    function findings() {
+        var a = acct(), out = [];
+        if (!a) return out;
+        state.model.services.forEach(function (s) {
+            var v = s.via || {};
+            if (isAccount(s) && s.status !== 'running') {
+                out.push({
+                    group: s.state, id: s.id, tag: s.tag,
+                    text: s.state === 'down' ? T('find_down', { address: s.address, tunnel: v.name })
+                        : s.state === 'gone' ? T(v.name ? 'find_gone_named' : 'find_gone', { address: s.address, tunnel: v.name })
+                        : T('find_no_rule', { address: s.address, tunnel: v.name })
+                });
+            } else if (isNetwork(s) && s.status !== 'running') {
+                out.push({ group: 'network', id: s.id, tag: s.tag, text: T('find_network_down', { network: s.address, via: s.route.via }) });
+            }
+        });
+        (a.notes || []).forEach(function (n) {
+            if (n.kind !== 'token_expired') return;
+            var at = null;
+            state.model.services.forEach(function (s) { if (!at && n.addresses.indexOf(s.address) !== -1) at = s; });
+            out.push({ group: 'token', id: at ? at.id : null, tag: at ? at.tag : '', text: T('find_token', { token: n.token, addresses: joinNames(n.addresses) }) });
+        });
+        (a.outside || []).forEach(function (o) {
+            if (o.apps.length) out.push({ group: 'outside', text: TN('find_outside_apps', o.apps.length, { name: o.name, apps: joinNames(o.apps.map(function (app) { return '“' + app + '”'; })) }) });
+        });
+        return out;
+    }
+    function leftovers() {
+        var a = acct();
+        return ((a && a.notes) || []).filter(function (n) { return n.kind !== 'token_expired'; }).map(function (n) {
+            return T('find_' + ({ unused_rule: 1, no_dns: 1, app_without_name: 1 }[n.kind] ? n.kind : 'other'), { address: n.address, tunnel: n.tunnel, app: n.app });
+        });
     }
     // ---------- the account's own devices ----------
     function warp() { return (state.model && state.model.warp) || null; }
@@ -174,6 +294,7 @@
     }
     function doorName(d) {
         if (!d) return '';
+        if (madeAtCloudflare(d)) return state.names[d.id] || d.name || describeDoor(d);
         if (d.kind === 'open') return T('door_open');
         if (d.kind === 'zone') return T('door_zone', { zone: d.zone });
         if (d.kind === 'custom') return T('door_custom');
@@ -181,6 +302,9 @@
         return d.name;
     }
     function doorNote(d) {
+        if (madeAtCloudflare(d)) {
+            return d.kind === 'public' ? T('note_cf_public') : d.kind === 'closed' ? T('note_cf_closed') : d.kind === 'custom' ? T('note_unread') : '';
+        }
         if (d.kind === 'open') return T('note_open');
         if (d.kind === 'zone') return T('note_zone');
         if (d.kind === 'custom') return T('note_custom');
@@ -214,7 +338,8 @@
             var short = codes.length <= 2;
             out.push({
                 key: 'where', col: 0, q: T('q_where'),
-                label: c.where.mode === 'only'
+                label: c.where.mode === 'networks' ? TN('where_networks', (c.where.networks || []).length)
+                    : c.where.mode === 'only'
                     ? (short ? T('where_only', { codes: codes.join(', ') }) : TN('where_only_n', codes.length))
                     : (short ? T('where_not', { codes: codes.join(', ') }) : TN('where_blocked', codes.length))
             });
@@ -236,17 +361,17 @@
         return out;
     }
     function stopColumn(checks, reason) {
-        var want = reason === 'where' ? 'where' : (reason === 'list' || reason === 'device') ? 'list' : 'who';
+        var want = (reason === 'where' || reason === 'network') ? 'where' : (reason === 'list' || reason === 'device') ? 'list' : 'who';
         for (var i = 0; i < checks.length; i++) { if (checks[i].key === want) return checks[i].col; }
         return checks.length ? checks[0].col : 1;
     }
     function matches(s, q) {
         if (!q) return true;
-        var hay = [s.tag, s.address, s.target, s.machine, doorName(state.doors[s.door])].join(' ').toLowerCase();
+        var hay = [s.tag, s.address, s.target, s.machine, s.tunnel, s.app ? s.app.name : '', doorName(state.doors[s.door])].join(' ').toLowerCase();
         return hay.indexOf(q) !== -1;
     }
     function tagHtml(s) {
-        var kind = s.status !== 'running' ? 'stop' : isPrivate(s) ? 'dev' : s.source === 'manual' ? 'quiet' : 'net';
+        var kind = s.status !== 'running' ? 'stop' : (isPrivate(s) || isNetwork(s)) ? 'dev' : s.source === 'manual' ? 'quiet' : 'net';
         return '<span class="g-ctn ' + kind + (s.tag.length > 8 ? ' long' : '') + '" title="' + esc(s.tag) + '">' + esc(s.tag) + '</span>';
     }
     function rowLine(s) {
@@ -254,6 +379,8 @@
             var known = { active: 'row_private', waiting: 'row_private_waiting', closing: 'row_private_closing' };
             return T(known[s.private.state] || 'row_private_error');
         }
+        if (isNetwork(s)) return T(s.status === 'running' ? 'row_network' : 'row_network_down', { via: s.route.via });
+        if (isAccount(s)) return s.path && s.status === 'running' && s.app ? s.app.name : accountLine(s);
         if (s.status !== 'running') {
             var left = s.delete_at ? timeLeft(s.delete_at) : '';
             return left ? T('row_stopped_in', { time: left }) : T('row_stopped');
@@ -265,13 +392,15 @@
         var cur = s.id === state.sel && !state.pane;
         var counted = s.counted && s.status === 'running';
         // A row is narrow: a private name goes without its port, which the panel shows.
-        var address = isPrivate(s) ? (s.private.host || privateAddress(s)) : s.address;
-        var bad = isPrivate(s) ? s.private.state === 'error' : s.unconfirmed && s.status === 'running';
+        // A part of an address with a door of its own goes by its path; the tag says which address.
+        var address = isPrivate(s) ? (s.private.host || privateAddress(s)) : (isAccount(s) && s.path) ? s.path : s.address;
+        var bad = isPrivate(s) ? s.private.state === 'error'
+            : (isAccount(s) || isNetwork(s)) ? s.status !== 'running' : s.unconfirmed && s.status === 'running';
         return '<div class="g-row' + (cur ? ' cur' : '') + '"' + (style ? ' style="' + style + '"' : '') + '>' +
             '<button type="button" class="g-pick" data-act="pick" data-id="' + esc(s.id) + '" data-fid="pick:' + esc(s.id) + '"' +
-            ' aria-pressed="' + cur + '" aria-label="' + esc(T('row_aria', { name: s.tag, address: address, door: doorName(state.doors[s.door]) })) + '"></button>' +
+            ' aria-pressed="' + cur + '" aria-label="' + esc(T('row_aria', { name: s.tag, address: isPrivate(s) ? address : s.address, door: doorName(state.doors[s.door]) })) + '"></button>' +
             tagHtml(s) +
-            '<span class="g-ad" title="' + esc(isPrivate(s) ? privateAddress(s) : s.address + ' → ' + s.target) + '"><b>' + esc(address) + '</b>' +
+            '<span class="g-ad" title="' + esc(isPrivate(s) ? privateAddress(s) : s.address + ' → ' + targetText(s.target)) + '"><b>' + esc(address) + '</b>' +
             '<small' + (bad ? ' class="bad"' : '') + '>' + esc(rowLine(s)) + '</small></span>' +
             '<span class="g-nn"' + (counted ? ' title="' + esc(T('count_title', { ok: s.allowed, no: s.denied })) + '"' : '') + '>' + (counted ? s.allowed : '') + '</span>' +
             '</div>';
@@ -281,7 +410,7 @@
         if (!s) return null;
         var why = v.allowed ? '' : T('why_' + (v.reason || 'other'));
         var h = 48 + (why ? 18 : 0) + (v.can_add ? 24 : 0);
-        var who = v.who || T('someone');
+        var who = v.machine ? (v.who ? T('v_key', { name: v.who }) : T('v_key_unnamed')) : (v.who || T('someone'));
         var line = T(v.allowed ? 'v_in' : 'v_stop', { name: s.tag });
         var html = '<div class="g-vi' + (v.service === state.sel ? ' cur' : '') + '"' + (fixedHeight ? ' style="height:' + h + 'px"' : '') + '>' +
             '<button type="button" class="g-go" data-act="pick" data-id="' + esc(v.service) + '" data-fid="go:' + esc(v.key) + '"' +
@@ -320,13 +449,33 @@
         } else {
             bits.push(TN('lead_addresses', totals.services));
             bits.push(T('lead_split', { open: totals.open, asking: totals.asking }));
+            if (totals.limited) bits.push(T('lead_limited', { n: totals.limited }));
+            if (totals.closed) bits.push(T('lead_closed', { n: totals.closed }));
             if (totals.unknown) bits.push(T('lead_unknown', { n: totals.unknown }));
             if (counting()) {
                 bits.push(si.total ? TN('lead_signins', si.total, { ok: si.allowed, no: si.denied }) : T('lead_signins_none'));
             }
         }
         if (totals['private']) bits.push(TN('lead_private', totals['private']));
+        if (totals.networks) bits.push(TN('lead_networks', totals.networks));
         html += '<p class="g-lead">' + esc(bits.join(' ')) + '</p>';
+
+        // The whole account: what could not be read, and what looks wrong in it.
+        var a = acct();
+        if (a && a.status === 'loading') {
+            html += '<p class="g-lead">' + esc(T('lead_account_loading')) + '</p>';
+        } else if (a && (a.status === 'forbidden' || a.status === 'error' || a.status === 'missing')) {
+            html += '<p class="g-warn" role="status"><i aria-hidden="true">!</i><span>' + esc(T(a.status === 'forbidden' ? 'warn_account_forbidden' : 'warn_account_error')) + '</span></p>';
+        }
+        var found = findings();
+        if (found.length) {
+            var groups = {}, order = [];
+            found.forEach(function (f) { if (!groups[f.group]) { groups[f.group] = 0; order.push(f.group); } groups[f.group]++; });
+            var sums = order.map(function (g) { return TN('sum_' + g, groups[g]); });
+            html += '<p class="g-warn" role="status"><i aria-hidden="true">!</i><span>' +
+                esc(found.length === 1 ? found[0].text : T('warn_account', { list: sums.join('; ') })) +
+                ' <button type="button" class="g-lnk" data-act="account" data-fid="warn-account" aria-expanded="' + (state.pane === 'account') + '">' + esc(T('show_all')) + '</button></span></p>';
+        }
 
         // A private way in that is not what it was asked to be: not open, or not closed yet.
         [['error', 'warn_private'], ['closing', 'warn_private_closing']].forEach(function (pair) {
@@ -338,7 +487,7 @@
             html += '<p class="g-warn" role="status"><i aria-hidden="true">!</i><span>' + esc(T(pair[1], { name: failing[0].tag })) +
                 ' <button type="button" class="g-lnk" data-act="pick" data-id="' + esc(failing[0].id) + '" data-fid="warn-' + pair[0] + '">' + esc(T('show', { name: failing[0].tag })) + '</button></span></p>';
         });
-        var stopped = m.services.filter(function (s) { return s.status !== 'running' && !isPrivate(s); });
+        var stopped = m.services.filter(function (s) { return s.status !== 'running' && !isPrivate(s) && !isAccount(s) && !isNetwork(s); });
         if (stopped.length) {
             var first = stopped[0], text;
             if (stopped.length === 1) {
@@ -375,6 +524,8 @@
 
     // ---------- the picture ----------
     var RH = 54, GG = 14, GT = 12, GHEAD = 62, HEAD = 26;
+    // With more rows than this the rows are drawn tighter.
+    var ROOMY_ROWS = 16;
     var NAME_FONT = "600 13.5px 'IBM Plex Sans', sans-serif";
 
     // Below this width the picture is replaced by a list.
@@ -493,6 +644,9 @@
         }
         var wide = W >= FLOW_MIN;
         var G = wide ? geometry(W) : null;
+        var dense = wide && m.services.filter(function (s) { return matches(s, q); }).length > ROOMY_ROWS;
+        RH = dense ? 44 : 54;
+        el.flow.className = 'g-flow' + (dense ? ' dense' : '');
         var L = layoutDoors(q, G);
         if (!L.doors.length) {
             state.mode = 'empty';
@@ -559,7 +713,8 @@
         var flowH = Math.max(L.gateEnd, whoTop + whoH, dev ? devTop + dev.h : 0) + keysRoom;
 
         h.push('<span class="g-cap" style="left:28px">' + esc(T('cap_outside')) + '</span>');
-        h.push('<span class="g-cap" style="left:' + G.XC + 'px">' + esc(T('cap_inside')) + '</span>');
+        var beyond = m.services.some(function (s) { return isAccount(s) || isNetwork(s); });
+        h.push('<span class="g-cap" style="left:' + G.XC + 'px">' + esc(T(beyond ? 'cap_inside_all' : 'cap_inside')) + '</span>');
         if (counting()) h.push('<span class="g-cap" style="right:28px">' + esc(T('cap_count')) + '</span>');
 
         // Written in reading order, left to right, so the Tab key follows the picture.
@@ -590,7 +745,9 @@
                     path = start + ' L' + G.GR + ',' + num(yd) + ' ' + curve(G.GR, yd, G.XC, row.cy);
                     len = arc(G.GL - G.XS, yd - ys) + G.GW + arc(G.XC - G.GR, row.cy - yd);
                     tip = !t.hollow ? TN('tip_in', t.n, { door: name, name: s.tag })
-                        : T(door.kind === 'devices' ? 'tip_private' : door.kind === 'auth' ? 'tip_path' : door.kind === 'open' || door.kind === 'public' ? 'tip_open' : 'tip_unread', { door: name, name: s.tag });
+                        : T(isNetwork(s) ? 'tip_network' : door.kind === 'devices' ? 'tip_private' : door.kind === 'auth' ? 'tip_path'
+                            : door.kind === 'open' || door.kind === 'public' ? 'tip_open' : door.kind === 'networks' ? 'tip_networks'
+                            : door.kind === 'closed' ? 'tip_closed' : 'tip_unread', { door: name, name: s.tag });
                     state.paths[s.id] = state.paths[s.id] || { no: {} };
                     state.paths[s.id].ok = { d: path, len: len };
                 } else {
@@ -714,14 +871,23 @@
     }
 
     function renderAside() {
-        var u = state.model.unshared;
-        if (!u || !u.total || !state.model.services.length) { el.aside.hidden = true; el.aside.innerHTML = ''; return; }
-        var names = joinNames(u.names), more = u.total - u.names.length;
-        var text = more > 0 ? T('unshared_more', { names: u.names.join(', '), n: more }) : TN('unshared', u.total, { names: names });
-        var w = warp(), share = w && w['private'].available
-            ? ' <button type="button" class="g-lnk" data-act="devices" data-fid="aside-devices">' + esc(T('unshared_share')) + '</button>' : '';
-        el.aside.hidden = false;
-        el.aside.innerHTML = '<span class="g-ctn quiet" aria-hidden="true">' + u.total + '</span><span>' + esc(text) + share + '</span>';
+        var u = state.model.unshared, a = acct(), lines = [];
+        if (u && u.total && state.model.services.length) {
+            var names = joinNames(u.names), more = u.total - u.names.length;
+            var text = more > 0 ? T('unshared_more', { names: u.names.join(', '), n: more }) : TN('unshared', u.total, { names: names });
+            var w = warp(), share = w && w['private'].available
+                ? ' <button type="button" class="g-lnk" data-act="devices" data-fid="aside-devices">' + esc(T('unshared_share')) + '</button>' : '';
+            lines.push('<div><span class="g-ctn quiet" aria-hidden="true">' + u.total + '</span><span>' + esc(text) + share + '</span></div>');
+        }
+        if (a && a.status === 'ok' && a.tunnels.length) {
+            var up = a.tunnels.filter(function (t) { return t.state === 'healthy' || t.state === 'degraded'; }).length;
+            var bits = [TN('aside_tunnels', a.tunnels.length, { up: up })];
+            if (a.outside.length) bits.push(TN('aside_outside', a.outside.length));
+            lines.push('<div><span class="g-ctn quiet" aria-hidden="true">' + a.tunnels.length + '</span><span>' + esc(bits.join(' ')) +
+                ' <button type="button" class="g-lnk" data-act="account" data-fid="aside-account" aria-expanded="' + (state.pane === 'account') + '">' + esc(T('aside_account_btn')) + '</button></span></div>');
+        }
+        el.aside.hidden = !lines.length;
+        el.aside.innerHTML = lines.join('');
     }
 
     // ---------- the last 24 hours ----------
@@ -765,11 +931,26 @@
             el.dock.innerHTML = devicesPane();
             return;
         }
+        if (state.pane === 'account' && acct()) {
+            el.dock.hidden = false;
+            el.dock.innerHTML = accountPane();
+            return;
+        }
         if (!s) { el.dock.hidden = true; el.dock.innerHTML = ''; return; }
         var d = state.doors[s.door], current = currentOption(d);
         if (isPrivate(s)) {
             el.dock.hidden = false;
             el.dock.innerHTML = privateSide(s) + doorSide(d);
+            return;
+        }
+        if (isNetwork(s)) {
+            el.dock.hidden = false;
+            el.dock.innerHTML = networkSide(s) + doorSide(d);
+            return;
+        }
+        if (isAccount(s)) {
+            el.dock.hidden = false;
+            el.dock.innerHTML = accountSide(s, d) + doorSide(d, rulesHtml(s));
             return;
         }
         var locked = state.busy || s.status !== 'running';
@@ -816,16 +997,22 @@
     }
 
     // What a door asks: the clicked door's checks, or those of the chosen container's door.
-    function doorSide(d) {
+    function doorSide(d, more) {
         var h = '';
         var fd = state.chk && state.doors[state.chk.door] ? state.doors[state.chk.door] : d;
+        // The rules of the chosen address belong under its own door, not under another one that was clicked.
+        if (fd.id !== d.id) more = '';
         var c = fd.checks || {}, steps = '', asks = 0;
         var mark = function (key, base) { return base + (state.chk && state.chk.door === fd.id && state.chk.key === key ? ' on' : ''); };
         if (c.where) {
             asks++;
-            steps += '<li class="' + mark('where', '') + '"><span class="g-q">' + esc(T('q_where')) + '</span><strong>' +
-                esc(T(c.where.mode === 'only' ? 'step_where_only' : 'step_where_block')) + '</strong><div class="g-chips">' +
-                c.where.countries.map(function (code) { return '<span class="g-chip" title="' + esc(code) + '">' + esc(country(code)) + '</span>'; }).join('') + '</div></li>';
+            var nets = c.where.networks || [], lands = c.where.countries || [];
+            var chips = function (list, show) {
+                return '<div class="g-chips">' + list.map(function (v) { return '<span class="g-chip" title="' + esc(v) + '">' + esc(show ? show(v) : v) + '</span>'; }).join('') + '</div>';
+            };
+            steps += '<li class="' + mark('where', nets.length > 2 ? 'wide' : '') + '"><span class="g-q">' + esc(T('q_where')) + '</span>' +
+                (lands.length ? '<strong>' + esc(T(c.where.mode === 'only' ? 'step_where_only' : 'step_where_block')) + '</strong>' + chips(lands, country) : '') +
+                (nets.length ? '<strong>' + esc(T(lands.length ? 'step_where_networks_too' : 'step_where_networks')) + '</strong>' + chips(nets) : '') + '</li>';
         }
         if (c.who) {
             asks++;
@@ -866,24 +1053,215 @@
         if (fd.ip_bypass && fd.ip_bypass.length) also.push(T('also_ip', { ips: fd.ip_bypass.join(', ') }));
         if (fd.other_rules && fd.other_rules.length) also.push(T('also_other', { types: fd.other_rules.join(', ') }));
         if (fd.extra_policies) also.push(T('also_policies'));
+        if (fd.varies) also.push(T('also_varies'));
         if (fd.kind === 'auth' && sessionText(fd.session)) also.push(T('also_session', { time: sessionText(fd.session) }));
-        var behind = fd.services.map(function (id) { return state.byId[id] ? state.byId[id].tag : null; }).filter(Boolean);
+        var behind = fd.services.map(function (id) { return state.byId[id] ? state.byId[id].tag : null; })
+            .filter(function (name, i, all) { return name && all.indexOf(name) === i; });
         if (behind.length) also.unshift(TN('behind', behind.length, { names: joinNames(behind) }));
 
-        if (asks || fd.id !== d.id || fd.kind === 'auth' || fd.kind === 'public') {
-            h += '<div class="g-dr"><h3>' + esc(asks ? TN('door_asks', asks, { name: doorName(fd) }) : T('door_asks_nothing', { name: doorName(fd) })) + '</h3>';
+        if (asks || more || fd.id !== d.id || fd.kind === 'auth' || fd.kind === 'public') {
+            var title = fd.kind === 'closed' ? T('door_closed_title', { name: doorName(fd) })
+                : asks ? TN('door_asks', asks, { name: doorName(fd) }) : T('door_asks_nothing', { name: doorName(fd) });
+            h += '<div class="g-dr"><h3>' + esc(title) + '</h3>';
             if (asks) h += '<ol class="g-steps">' + steps + '</ol>';
             also.forEach(function (text) { h += '<p class="g-also">' + esc(text) + '</p>'; });
-            if (fd.kind === 'auth' || fd.kind === 'public') {
+            if (madeAtCloudflare(fd)) {
+                if (fd.kind !== 'custom') h += '<p class="g-also">' + esc(T('door_cf_made')) + '</p>';
+            } else if (fd.kind === 'auth' || fd.kind === 'public') {
                 h += '<div class="g-doorbar">';
                 if (fd.editable) h += '<button type="button" class="g-btn quiet" data-act="edit" data-door="' + esc(fd.id) + '" data-fid="edit-door">' + esc(T('edit_door')) + '</button>';
                 else if (fd.system) h += '<span class="g-also">' + esc(T('door_builtin')) + '</span>';
                 else h += '<a class="g-lnk" href="' + esc(urls.policies) + '" data-fid="edit-door">' + esc(T('edit_in_policies')) + '</a>';
                 h += '</div>';
             }
-            h += '</div>';
+            h += (more || '') + '</div>';
         }
         return h;
+    }
+
+    // ---------- an address that was made at Cloudflare ----------
+    // One side of a rule in words: who it names, what it requires, who it leaves out.
+    function termText(term) {
+        var v = term.v;
+        if (term.t === 'email') return v;
+        if (term.t === 'domain') return T('list_domain', { domain: v });
+        if (term.t === 'everyone') return T('term_everyone');
+        if (term.t === 'pin') return T('term_pin');
+        if (term.t === 'method') return v ? T('term_method', { v: v }) : T('term_method_any');
+        if (term.t === 'country') return T('term_from', { v: country(v) });
+        if (term.t === 'network') return T('term_from', { v: v });
+        if (term.t === 'device') return v ? T('term_device', { v: v }) : T('term_device_unnamed');
+        if (term.t === 'token') return v ? T('term_token', { v: v }) : T('term_token_unnamed');
+        if (term.t === 'any_token') return T('term_any_token');
+        return T('term_other', { v: v });
+    }
+    function rulesHtml(s) {
+        var rules = s.rules || [];
+        if (!rules.length) return '';
+        var known = { allow: 1, bypass: 1, deny: 1, non_identity: 1 };
+        var h = '<h3 class="g-rh">' + esc(TN('rules_title', rules.length, { name: s.app ? s.app.name : s.address })) + '</h3><ol class="g-rules">';
+        rules.forEach(function (rule) {
+            var any = function (terms) { return terms.map(termText).join(' ' + T('rule_or') + ' '); };
+            var all = function (terms) { return terms.map(termText).join(' ' + T('rule_and') + ' '); };
+            var line = rule.include.length ? any(rule.include) : T('rule_nobody');
+            if (rule.require.length) line += ', ' + T('rule_require') + ' ' + all(rule.require);
+            if (rule.exclude.length) line += ', ' + T('rule_exclude') + ' ' + any(rule.exclude);
+            h += '<li class="' + (known[rule.decision] ? rule.decision : 'other') + '"><b>' + esc(T('rule_' + (known[rule.decision] ? rule.decision : 'other'))) + '</b>' +
+                '<span>' + esc(line) + '</span>' +
+                (rule.name ? '<small>' + esc(rule.name) + (rule.shared ? ' · ' + esc(T('rule_shared')) : '') + '</small>' : '') + '</li>';
+        });
+        return h + '</ol>';
+    }
+    function tunnelFact(v) {
+        if (v.kind === 'worker') return T('fact_worker', { name: v.name });
+        if (v.kind === 'origin') return T('fact_origin', { target: v.name });
+        if (v.state === 'deleted') return v.name ? T('fact_tunnel_gone_named', { name: v.name }) : T('fact_tunnel_gone');
+        var up = v.state === 'healthy' || v.state === 'degraded';
+        var bits = [v.name];
+        if (up) {
+            bits.push(TN('tun_conns', v.connections) + (v.colos && v.colos.length ? ' (' + v.colos.join(', ').toUpperCase() + ')' : ''));
+        } else {
+            bits.push(T('tun_state_' + ({ down: 1, inactive: 1 }[v.state] ? v.state : 'down')));
+            if (v.state !== 'inactive' && v.last_seen && ago(v.last_seen, true)) bits.push(T('tun_last', { time: ago(v.last_seen, true) }));
+        }
+        if (v.versions && v.versions.length) bits.push('cloudflared ' + v.versions.join(', '));
+        return bits.join(' · ');
+    }
+    function accountSide(s, d) {
+        var v = s.via || {}, ok = s.status === 'running';
+        var status = s.state === 'down' ? T('acc_down', { tunnel: v.name })
+            : s.state === 'gone' ? T('acc_gone')
+            : s.state === 'no_rule' ? T('acc_no_rule', { tunnel: v.name })
+            : s.state === 'worker' ? T('acc_worker', { name: v.name })
+            : s.state === 'origin' ? T('acc_origin', { target: s.target })
+            : T('acc_ok', { tunnel: v.name });
+        var h = '<div class="g-dl"><div class="g-dh">' + tagHtml(s) + '<h2>' + esc(s.tag) + '</h2>' +
+            '<p class="g-status' + (ok ? '' : ' off') + '"><i aria-hidden="true"></i>' + esc(status) + '</p></div>';
+        h += '<p class="g-adr">' + esc(s.address) +
+            (s.url ? '<a class="g-lnk" href="' + esc(s.url) + '" target="_blank" rel="noopener noreferrer" data-fid="open">' + esc(T('open_link')) + '</a>' : '') + '</p>';
+
+        var facts = [];
+        if (s.target && s.state !== 'worker' && s.state !== 'origin') facts.push([T('fact_leads'), targetText(s.target)]);
+        if (v.kind) facts.push([T(v.kind === 'tunnel' ? 'fact_tunnel' : 'fact_via'), tunnelFact(v)]);
+        facts.push([T('fact_app'), s.app ? s.app.name + (s.app.wildcard ? ' (' + s.app.address + ')' : '') : T('fact_app_none')]);
+        h += '<dl class="g-facts">' + facts.map(function (f) { return '<div><dt>' + esc(f[0]) + '</dt><dd>' + esc(f[1]) + '</dd></div>'; }).join('') + '</dl>';
+
+        var title = T('dock_who_can', { name: s.tag });
+        h += '<h3>' + esc(title) + '</h3><div class="g-seg" role="group" aria-label="' + esc(title) + '">' +
+            '<button type="button" class="on" disabled aria-pressed="true"><i class="' + (fromDevices(d) ? 'dev' : d.kind === 'auth' ? 'auth' : (d.kind === 'open' || d.kind === 'public') ? 'open' : '') + '" aria-hidden="true"></i><span>' + esc(doorName(d)) + '</span></button></div>';
+
+        var say = [];
+        if (s.state === 'down') say.push({ text: T('say_cf_down'), bad: true });
+        else if (s.state === 'gone') say.push({ text: T('say_cf_gone'), bad: true });
+        else if (s.state === 'no_rule') say.push({ text: T('say_cf_no_rule'), bad: true });
+        if (s.partial) say.push({ text: T('say_partial') });
+        if (d.kind === 'open') say.push({ text: T('say_open') });
+        else if (d.kind === 'public') say.push({ text: T('say_public') });
+        else if (d.kind === 'networks') say.push({ text: T('say_networks') });
+        else if (d.kind === 'closed') say.push({ text: T('say_closed') });
+        else if (d.kind === 'custom') say.push({ text: T('say_unread'), bad: true });
+        if (fromDevices(d)) say.push({ text: T('say_devices') });
+        if (s.app && s.app.wildcard) say.push({ text: T('say_cf_wildcard', { address: s.app.address }) });
+        (s.machines || []).forEach(function (key) {
+            if (!key.known) say.push({ text: T('say_key_unknown'), bad: true });
+            else if (key.expired) say.push({ text: T('say_key_expired', { name: key.name, time: ago(key.expires_at, true) }), bad: true });
+            else say.push({ text: T('say_key', { name: key.name }) });
+        });
+        if (s.any_token) say.push({ text: T('say_key_any') });
+        if (s.guarded && d.kind !== 'open') say.push({ text: T('say_guarded') });
+        if (d.kind === 'auth' && sessionText(s.session)) say.push({ text: T('also_session', { time: sessionText(s.session) }) });
+        say.push({ text: T('say_cf') });
+        say.forEach(function (line) { h += '<p class="g-say' + (line.bad ? ' bad' : '') + '">' + esc(line.text) + '</p>'; });
+
+        if (s.paths && s.paths.length) {
+            h += '<h3>' + esc(T('paths_title')) + '</h3><ul class="g-reach">' + s.paths.map(function (part) {
+                var child = state.byId[part.id];
+                if (!child) return '';
+                return '<li><button type="button" data-act="pick" data-id="' + esc(part.id) + '" data-fid="path:' + esc(part.id) + '">' +
+                    '<span><b>' + esc(part.path) + '</b><small>' + esc(doorName(state.doors[part.door])) +
+                    (child.app ? ' · ' + esc(child.app.name) : '') + '</small></span></button></li>';
+            }).join('') + '</ul>';
+        }
+        return h + '</div>';
+    }
+
+    // ---------- a private network the devices are carried to ----------
+    function networkSide(s) {
+        var r = s.route, w = warp(), on = s.status === 'running';
+        var h = '<div class="g-dl"><div class="g-dh">' + tagHtml(s) + '<h2>' + esc(s.tag) + '</h2>' +
+            '<p class="g-status' + (on ? ' dev' : ' off') + '"><i aria-hidden="true"></i>' +
+            esc(T(on ? 'net_status_on' : r.routing_off ? 'net_status_routing_off' : 'net_status_off', { via: r.via })) + '</p></div>';
+        h += '<p class="g-adr"><code>' + esc(r.network) + '</code></p>';
+        var title = T('dock_who_can', { name: s.tag });
+        h += '<h3>' + esc(title) + '</h3><div class="g-seg" role="group" aria-label="' + esc(title) + '">' +
+            '<button type="button" class="on" disabled aria-pressed="true"><i class="dev" aria-hidden="true"></i><span>' + esc(T('opt_devices')) + '</span></button></div>';
+        var say = [{ text: T('say_network') }];
+        say.push({ text: T(r.via_kind === 'warp_connector' ? 'say_network_connector' : 'say_network_tunnel', { via: r.via }) });
+        if (!on) say.push({ text: T(r.routing_off ? 'say_network_routing_off' : 'say_network_down', { via: r.via }), bad: true });
+        say.push({ text: T('say_cf') });
+        say.forEach(function (line) { h += '<p class="g-say' + (line.bad ? ' bad' : '') + '">' + esc(line.text) + '</p>'; });
+        if (w) h += needsHtml(w, false, r);
+        return h + '</div>';
+    }
+
+    // ---------- the whole account: tunnels, and what looks wrong ----------
+    function accountPane() {
+        var a = acct(), m = state.model, back = state.byId[state.sel];
+        var up = a.tunnels.filter(function (t) { return t.state === 'healthy' || t.state === 'degraded'; }).length;
+        var h = '<div class="g-dl"><div class="g-dh"><span class="g-ctn quiet" aria-hidden="true">' + a.tunnels.length + '</span>' +
+            '<h2 tabindex="-1" data-fid="pane-title">' + esc(T('acc_title')) + '</h2>' +
+            '<p class="g-status' + (up === a.tunnels.length ? '' : ' off') + '"><i aria-hidden="true"></i>' + esc(TN('acc_line', a.tunnels.length, { up: up })) + '</p></div>';
+        h += '<p class="g-say">' + esc(T('acc_about')) + '</p>';
+
+        var found = findings();
+        h += '<h3>' + esc(T('acc_look_title')) + '</h3>';
+        if (!found.length) h += '<p class="g-also first">' + esc(T('acc_look_none')) + '</p>';
+        else {
+            h += '<ul class="g-finds">' + found.map(function (f, i) {
+                return '<li><i aria-hidden="true">!</i><span>' + esc(f.text) +
+                    (f.id && state.byId[f.id] ? ' <button type="button" class="g-lnk" data-act="pick" data-id="' + esc(f.id) + '" data-fid="find:' + i + '">' + esc(T('show', { name: f.tag })) + '</button>' : '') +
+                    '</span></li>';
+            }).join('') + '</ul>';
+        }
+        if (a.outside.length) {
+            h += '<h3>' + esc(T('acc_outside_title')) + '</h3><p class="g-also first">' + esc(T('acc_outside_say')) + '</p>' +
+                '<ul class="g-devs">' + a.outside.map(function (o) {
+                    return '<li><b>' + esc(o.name) + '</b><small>' + esc(o.to) + '</small></li>';
+                }).join('') + '</ul>';
+        }
+        var left = leftovers();
+        if (left.length) {
+            h += '<h3>' + esc(T('acc_left_title')) + '</h3><ul class="g-finds quiet">' + left.map(function (text) {
+                return '<li><i aria-hidden="true">·</i><span>' + esc(text) + '</span></li>';
+            }).join('') + '</ul>';
+        }
+        var unread = Object.keys(a.parts || {}).filter(function (part) { return a.parts[part] !== 'ok' && part !== 'deleted'; });
+        if (unread.length) {
+            var known = { tunnels: 1, connectors: 1, zones: 1, dns: 1, workers: 1, apps: 1, tokens: 1, idps: 1, routes: 1, profiles: 1 };
+            h += '<h3>' + esc(T('acc_unread_title')) + '</h3><p class="g-say first">' + esc(T('acc_unread', {
+                parts: joinNames(unread.map(function (part) { return known[part] ? T('part_' + part) : part; }))
+            })) + '</p>';
+        }
+        if (a.truncated) h += '<p class="g-also">' + esc(T('acc_truncated')) + '</p>';
+        if (back) {
+            h += '<div class="g-doorbar"><button type="button" class="g-btn quiet" data-act="pick" data-id="' + esc(back.id) + '" data-fid="pane-back">' + esc(T('dev_back', { name: back.tag })) + '</button></div>';
+        }
+        h += '</div><div class="g-dr"><h3>' + esc(T('acc_tunnels_title')) + '</h3>';
+        if (!a.tunnels.length) h += '<p class="g-also first">' + esc(T('acc_tunnels_none')) + '</p>';
+        else {
+            h += '<ul class="g-tuns">' + a.tunnels.map(function (t) {
+                var good = t.state === 'healthy' || t.state === 'degraded';
+                var facts = [T('tun_state_' + ({ healthy: 1, degraded: 1, down: 1, inactive: 1 }[t.state] ? t.state : 'down'))];
+                if (t.kind === 'warp_connector') facts.push(T('tun_connector'));
+                if (t.addresses) facts.push(TN('tun_addresses', t.addresses));
+                if (t.routes) facts.push(TN('tun_routes', t.routes));
+                if (!t.addresses && !t.routes) facts.push(T('tun_nothing'));
+                if (t.versions.length) facts.push(t.versions.join(', '));
+                if (!good && t.state !== 'inactive' && t.last_seen && ago(t.last_seen, true)) facts.push(T('tun_last', { time: ago(t.last_seen, true) }));
+                return '<li class="' + (good ? 'up' : t.state === 'inactive' ? 'idle' : 'down') + '"><i aria-hidden="true"></i><b>' + esc(t.name) + '</b><small>' + esc(facts.join(' · ')) + '</small></li>';
+            }).join('') + '</ul>';
+        }
+        return h + '</div>';
     }
 
     function deviceChips() {
@@ -897,7 +1275,7 @@
     }
 
     // What has to be in place before a device reaches anything private, and how much of it can be seen from here.
-    function needsHtml(w, named) {
+    function needsHtml(w, named, route) {
         var items = [], team = w.team ? ' ' + T('need_team', { team: w.team }) : '';
         if (w.status === 'ok') {
             items.push({ state: w.count ? 'ok' : 'todo', title: T('need_client'), text: (w.count ? TN('need_client_ok', w.count) : T('need_client_none')) + team });
@@ -909,7 +1287,18 @@
             state: !p ? 'unknown' : p.tcp ? 'ok' : 'todo', title: T('need_proxy'),
             text: !p ? T('need_unknown') : !p.tcp ? T('need_proxy_off') : p.udp ? T('need_proxy_ok') : T('need_proxy_tcp')
         });
-        var sp = w.split;
+        var sp = route ? null : w.split;
+        (route ? route.profiles : []).forEach(function (pr) {
+            var name = pr.name || T('profile_default');
+            var item = { title: pr['default'] && pr.name ? T('profile_is_default', { name: name }) : name };
+            if (pr.shadowed) { item.state = 'unknown'; item.text = T('profile_shadowed'); }
+            else if (pr.state === 'ok') { item.state = 'ok'; item.text = T('profile_ok', { subnet: route.network }); }
+            else if (pr.state === 'off') { item.state = 'todo'; item.text = T('profile_off'); }
+            else if (pr.state !== 'change') { item.state = 'unknown'; item.text = T('profile_unknown'); }
+            else if (pr.mode === 'include') { item.state = 'todo'; item.text = T('profile_include', { subnet: route.network }); item.add = pr.add; }
+            else { item.state = 'todo'; item.text = T('profile_exclude', { subnet: route.network }); item.remove = pr.remove; item.add = pr.add; }
+            items.push(item);
+        });
         if (sp && sp.subnet) {
             var item = { title: T('need_split'), state: sp.state === 'ok' ? 'ok' : sp.state === 'change' ? 'todo' : 'unknown' };
             if (sp.state === 'ok') item.text = T('need_split_ok', { subnet: sp.subnet });
@@ -933,7 +1322,7 @@
             if (!list || !list.length) return '';
             return '<p class="g-cidr"><span>' + esc(label) + '</span>' + list.map(function (range) { return '<code>' + esc(range) + '</code>'; }).join('') + '</p>';
         };
-        return '<h3>' + esc(T('need_title')) + '</h3><ul class="g-needs">' + items.map(function (item) {
+        return '<h3>' + esc(T(route ? 'net_needs_title' : 'need_title')) + '</h3><ul class="g-needs">' + items.map(function (item) {
             return '<li class="' + item.state + '"><i aria-hidden="true">' + MARK[item.state] + '</i><div><b>' + esc(item.title) + '</b>' +
                 '<p><span class="g-sr">' + esc(T('need_state_' + item.state)) + ' </span>' + esc(item.text) + '</p>' +
                 ranges(T('need_remove'), item.remove) + ranges(T('need_add'), item.add) + '</div></li>';
@@ -990,20 +1379,24 @@
         } else if (w.status === 'forbidden') {
             h += '<p class="g-say">' + esc(T('dev_forbidden_say')) + '</p>';
         }
+        if (w.enrol) {
+            var may = listEntries(w.enrol);
+            h += '<p class="g-also">' + esc(w.enrol.everyone ? T('dev_enrol_everyone') : may.length ? T('dev_enrol', { who: joinNames(may) }) : T('dev_enrol_nobody')) + '</p>';
+        }
         h += needsHtml(w, m.services.some(function (s) { return isPrivate(s) && s['private'].name_state === 'ok'; }));
         if (back) {
             h += '<div class="g-doorbar"><button type="button" class="g-btn quiet" data-act="pick" data-id="' + esc(back.id) + '" data-fid="pane-back">' + esc(T('dev_back', { name: back.tag })) + '</button></div>';
         }
         h += '</div><div class="g-dr">';
 
-        var only = m.services.filter(function (s) { return !isPrivate(s) && fromDevices(state.doors[s.door]); });
-        var reached = only.concat(m.services.filter(isPrivate));
+        var only = m.services.filter(function (s) { return !isPrivate(s) && !isNetwork(s) && fromDevices(state.doors[s.door]); });
+        var reached = only.concat(m.services.filter(function (s) { return isPrivate(s) || isNetwork(s); }));
         h += '<h3>' + esc(T('dev_reach_title')) + '</h3>';
         if (!reached.length) {
             h += '<p class="g-also first">' + esc(T('dev_reach_none')) + '</p>';
         } else {
             h += '<ul class="g-reach">' + reached.map(function (s) {
-                var line = isPrivate(s) ? rowLine(s) : T('dev_reach_door', { door: doorName(state.doors[s.door]) });
+                var line = (isPrivate(s) || isNetwork(s)) ? rowLine(s) : T('dev_reach_door', { door: doorName(state.doors[s.door]) });
                 return '<li><button type="button" data-act="pick" data-id="' + esc(s.id) + '" data-fid="reach:' + esc(s.id) + '">' + tagHtml(s) +
                     '<span><b>' + esc(isPrivate(s) ? privateAddress(s) : s.address) + '</b><small>' + esc(line) + '</small></span></button></li>';
             }).join('') + '</ul>';
@@ -1218,6 +1611,16 @@
         if (el.dock.scrollIntoView) el.dock.scrollIntoView({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
     }
 
+    function openAccount() {
+        state.pane = 'account';
+        state.chk = null;
+        state.notice = null;
+        renderAll();
+        var title = el.dock.querySelector('[data-fid="pane-title"]');
+        if (title) title.focus({ preventScroll: true });
+        if (el.dock.scrollIntoView) el.dock.scrollIntoView({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
+    }
+
     function openDoorEditor(door, email) {
         if (!door || door.group_ids.length !== 1) { window.location.href = urls.policies; return; }
         try {
@@ -1239,6 +1642,8 @@
             keepFocus(renderAll);
         } else if (act === 'devices') {
             openDevices();
+        } else if (act === 'account') {
+            openAccount();
         } else if (act === 'share' || act === 'unshare') {
             if (!state.busy) setPrivate(target.getAttribute('data-name'), act === 'share');
         } else if (act === 'share-all') {
