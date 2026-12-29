@@ -557,6 +557,9 @@ def _account_door(door_id, info, idps_by_id):
     door["extra_policies"] = described["extra_policies"]
     # True: the checks are the short version; the rules of each address say the rest.
     door["varies"] = described["varies"]
+    # How another address made at Cloudflare can be put behind this door: "own" (it gets a copy of
+    # the rules), "reusable" (it links to the shared rules the door is made of) or "" (it cannot).
+    door["copy"] = info.get("form", "")
     return door
 
 
@@ -754,6 +757,9 @@ def build_overview(rules, groups, agents=None, idps=None, container_names=None,
             idps_by_id.setdefault(idp_id, known)
         found = account_gate.read(account, describe_policies, now=now,
                                   skip_hosts=[service["hostname"] for service in services])
+        apps_by_id = {app.get("id"): app for app in account.get("apps") or []}
+        # The shared rules DockFlare keeps for its own Access Groups: their lists are changed in the group.
+        kept = account_gate.kept_rules(groups)
         for service in found["services"]:
             door_id = service["door"]
             if door_id not in doors:
@@ -762,7 +768,31 @@ def build_overview(rules, groups, agents=None, idps=None, container_names=None,
                 else:
                     doors[door_id] = _account_door(door_id, found["doors"].get(door_id), idps_by_id)
             # Every policy of its application, in the order Cloudflare tries them.
-            service["rules"] = policy_lines(service.pop("policies"), idps_by_id, posture, account.get("tokens"))
+            policies = [policy for policy in service.pop("policies") if isinstance(policy, dict)]
+            service["rules"] = policy_lines(policies, idps_by_id, posture, account.get("tokens"))
+            behind = set((found["doors"].get(door_id) or {}).get("app_ids") or [])
+            for place, (policy, line) in enumerate(zip(policies, service["rules"])):
+                # The place of the rule, which a change of its list names it by.
+                line["i"] = place
+                # The name of DockFlare's own Access Group, where the rule is the one DockFlare keeps for it.
+                line["kept"] = kept.get(policy.get("id"), "") if policy.get("reusable") else ""
+                # True: the rule names people, and the gate can add to its list or take away from it.
+                line["people"] = bool(service["control"]["lists"] and policy.get("id") and not line["kept"]
+                                      and account_gate.names_people(policy))
+                # For a shared rule: how many applications use it. A change of it changes them all.
+                line["used"] = found["shared"].get(policy.get("id"), 0) if policy.get("reusable") else 0
+                # The other rules behind the same door that read exactly the same: a change "for the whole
+                # door" writes them too. Counted the way account_control.edit_list picks them.
+                twins = account_gate.same_rules(found["doors"].get(door_id), apps_by_id, policy, kept) \
+                    if line["people"] else []
+                line["twins"] = len(twins)
+                # Where one of those is a shared rule: the applications behind other doors that use it as well.
+                reached = set()
+                for _app_id, twin in twins:
+                    if twin.get("reusable"):
+                        reached.update(found["users"].get(twin.get("id")) or [])
+                line["twins_out"] = len(reached - behind)
+            del service["real_path"]
             services.append(service)
 
     services.sort(key=lambda s: (s["status"] != "running", s["tag"].lower(), s["address"].lower()))
@@ -834,7 +864,10 @@ def build_overview(rules, groups, agents=None, idps=None, container_names=None,
                     "service": service["id"],
                     "door": door["id"],
                     "reason": reason,
-                    "can_add": reason == "list" and door["editable"] and "@" in email,
+                    # True: the page can put this person on the list. For a door made at Cloudflare
+                    # that takes an address with exactly one rule that names people.
+                    "can_add": reason == "list" and "@" in email and (
+                        door["editable"] or sum(1 for line in service.get("rules") or [] if line.get("people")) == 1),
                 })
 
         # A door DockFlare cannot read may ask for a sign-in too. Where the log

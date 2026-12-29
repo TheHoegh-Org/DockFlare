@@ -17,9 +17,12 @@
 # dockflare/app/web/gate_routes.py
 """Routes behind the dashboard's gate view.
 
-Three routes: one reads the overview, one moves a service to another door,
-and one shares a container with the account's own devices or stops sharing
-it. Editing what a door asks stays in the Access Policies page.
+One route reads the overview. For what DockFlare made itself, one moves a
+service to another door and one shares a container with the account's own
+devices or stops sharing it; editing what such a door asks stays in the Access
+Policies page. For what was made at Cloudflare outside DockFlare, three more
+put an address behind another door, change the list of a rule, and take the
+last of those changes back: the work is in account_control.
 """
 import copy
 import logging
@@ -31,7 +34,7 @@ from flask_wtf.csrf import generate_csrf
 
 import app as app_module
 from app import config, cloudflared_agent_state, publish_state_event, tunnel_state
-from app.core import access_log, account_inventory, device_door, private_access, warp_status
+from app.core import access_log, account_control, account_inventory, device_door, private_access, warp_status
 from app.core.access_manager import handle_access_policy_from_labels
 from app.core.access_policy_rules import effective_access_policies
 from app.core.gate_overview import build_overview
@@ -131,15 +134,22 @@ def build_gate_payload(live=True, tz_offset_minutes=0):
             zone_defaults[zone] = access_log.zone_has_default_policy(zone, cached_only=not live)
 
     sign_ins = access_log.get_sign_ins(cached_only=not live)
+    account = account_inventory.get_inventory(cached_only=not live)
 
     overview = build_overview(
         rules, groups, agents=agents, idps=idps, container_names=container_names,
         sign_ins=sign_ins, zone_defaults=zone_defaults, tz_offset_minutes=tz_offset_minutes,
         warp=warp_status.get_status(cached_only=not live), private=private,
-        account=account_inventory.get_inventory(cached_only=not live),
+        account=account,
     )
     overview["unshared"] = unshared
     overview["tunnel"] = tunnel_summary()
+    if overview.get("account") is not None:
+        # The last change the gate made to something DockFlare did not make, while it can be taken back.
+        # With the applications as they were read, it says whether one of them has been changed since.
+        read = isinstance(account, dict) and account.get("status") == "ok" \
+            and (account.get("parts") or {}).get("apps", "ok") == "ok"
+        overview["account"]["change"] = account_control.last_change(account.get("apps") if read else None)
     return overview
 
 
@@ -273,3 +283,108 @@ def set_private_access():
     if result.get("changed"):
         publish_state_event('snapshot_refresh')
     return jsonify({"success": True, "changed": bool(result.get("changed"))})
+
+
+
+# --- what was made at Cloudflare outside DockFlare --------------------------------
+
+# Why a change was not made, and the HTTP status that says so.
+_REFUSED_STATUS = {
+    "bad_request": 400, "bad_person": 400, "too_many": 400,
+    "not_found": 404, "door_gone": 404,
+    "cloudflare": 502, "unreadable": 502, "unanswered": 502,
+    "forbidden": 403,
+}
+
+
+def _refusal(refused, what):
+    """The answer for a change that was not made, or not made in full."""
+    logging.warning("Gate view: %s was not done (%s).", what, refused.code)
+    if refused.details.get("partial") or refused.code in ("changed", "unanswered"):
+        # Something was changed before Cloudflare stopped, or Cloudflare holds something else than
+        # the page drew: every open page has to draw it.
+        publish_state_event('snapshot_refresh')
+    body = {"success": False, "error": refused.code}
+    body.update({key: value for key, value in refused.details.items()
+                 if key in ("why", "partial", "done", "of", "change")})
+    return jsonify(body), _REFUSED_STATUS.get(refused.code, 409)
+
+
+def _fault(what):
+    """The answer when the gate itself failed: it is not known how far the change got."""
+    logging.exception("Gate view: %s failed in an unexpected way.", what)
+    account_inventory.forget_cached()
+    publish_state_event('snapshot_refresh')
+    return jsonify({"success": False, "error": "fault"}), 500
+
+
+def _asked():
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
+@gate_bp.route('/ui/gate/account/door', methods=['POST'])
+@login_required
+def set_account_door():
+    """Put an address that was made at Cloudflare behind another door made there.
+
+    Expects {"service": id, "door": id, "stamp": mark}: the ids are the ones
+    the overview gave, and the mark is the one it gave for the address, so
+    that nothing is changed that has changed at Cloudflare since.
+    """
+    data = _asked()
+    service, door, stamp = (str(data.get(key) or "").strip() for key in ("service", "door", "stamp"))
+    if not service or not door or not stamp:
+        return jsonify({"success": False, "error": "bad_request"}), 400
+    try:
+        result = account_control.switch_door(service, stamp, door)
+    except account_control.Refused as refused:
+        return _refusal(refused, "a door switch at Cloudflare")
+    except Exception:  # pylint: disable=broad-except
+        return _fault("a door switch at Cloudflare")
+    publish_state_event('snapshot_refresh')
+    return jsonify(dict(result, success=True))
+
+
+@gate_bp.route('/ui/gate/account/list', methods=['POST'])
+@login_required
+def set_account_list():
+    """Add people to the list of one rule of an address, or take people off it.
+
+    Expects {"service": id, "stamp": mark, "rule": place of the rule among the
+    rules of the address, "add": [...], "remove": [...], "scope": "address" or
+    "door"}. A person is an e-mail address; "@example.com" is everyone there.
+    """
+    data = _asked()
+    service, stamp = (str(data.get(key) or "").strip() for key in ("service", "stamp"))
+    rule, scope = data.get("rule"), data.get("scope") or "address"
+    add, remove = data.get("add") or [], data.get("remove") or []
+    if (not service or not stamp or isinstance(rule, bool) or not isinstance(rule, int)
+            or scope not in ("address", "door") or not isinstance(add, list) or not isinstance(remove, list)
+            or not all(isinstance(item, str) for item in add + remove)):
+        return jsonify({"success": False, "error": "bad_request"}), 400
+    try:
+        result = account_control.edit_list(service, stamp, rule, add=add, remove=remove, scope=scope)
+    except account_control.Refused as refused:
+        return _refusal(refused, "a change of a list at Cloudflare")
+    except Exception:  # pylint: disable=broad-except
+        return _fault("a change of a list at Cloudflare")
+    publish_state_event('snapshot_refresh')
+    return jsonify(dict(result, success=True))
+
+
+@gate_bp.route('/ui/gate/account/undo', methods=['POST'])
+@login_required
+def undo_account_change():
+    """Take back the last change the gate made at Cloudflare. Expects {"change": id}."""
+    change = str(_asked().get("change") or "").strip()
+    if not change:
+        return jsonify({"success": False, "error": "bad_request"}), 400
+    try:
+        result = account_control.undo(change)
+    except account_control.Refused as refused:
+        return _refusal(refused, "taking a change at Cloudflare back")
+    except Exception:  # pylint: disable=broad-except
+        return _fault("taking a change at Cloudflare back")
+    publish_state_event('snapshot_refresh')
+    return jsonify(dict(result, success=True))

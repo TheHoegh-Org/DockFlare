@@ -51,6 +51,8 @@ UNREAD_DOOR = "cf:unread"
 _NOT_A_DOOR = ("warp", "app_launcher", "dash_sso", "saas", "bookmark", "biso", "infrastructure")
 
 _SECRET_PART = re.compile(r"^[A-Za-z0-9_\-]{20,}$")
+# What the id of a rule at Cloudflare looks like.
+_RULE_ID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 
 def _as_list(value):
@@ -272,6 +274,157 @@ def door_key(policies, described, methods):
     return "cf:" + digest[:12]
 
 
+def stamp(app):
+    """A short mark of what one application asks, to tell whether it changed since it was drawn.
+
+    app is an application as account_inventory gives it, or None for an
+    address that no application stands in front of.
+    """
+    if not app:
+        return "none"
+    shape = {
+        "id": app.get("id"),
+        "domains": sorted(app.get("domains") or []),
+        "idps": sorted(app.get("idps") or []),
+        "rules": [[policy.get("id"), policy.get("decision"), policy.get("include"), policy.get("require"),
+                   policy.get("exclude")] for policy in app.get("policies") or []],
+    }
+    return hashlib.sha1(json.dumps(shape, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+
+
+def rule_mark(policy):
+    """One mark for every rule that reads the same, whatever it is called."""
+    def side(rules):
+        return sorted(json.dumps(rule, sort_keys=True) for rule in _as_list(rules) if isinstance(rule, dict))
+    return json.dumps([str(policy.get("decision") or ""), side(policy.get("include")), side(policy.get("require")),
+                       side(policy.get("exclude"))])
+
+
+def door_of(app, describe):
+    """The id of the door an application's rules for people make."""
+    policies = people_policies(app["policies"])
+    methods = sign_in_methods(policies, app["idps"])
+    return door_key(policies, describe(policies, None, methods), methods)
+
+
+def rules_form(policies):
+    """How a set of rules is kept at Cloudflare.
+
+    own: every rule belongs to one application. reusable: every rule is a
+    shared one that applications link to. mixed: both. none: there are no rules.
+    """
+    kinds = {bool(policy.get("reusable")) for policy in policies if isinstance(policy, dict)}
+    if not kinds:
+        return "none"
+    if len(kinds) > 1:
+        return "mixed"
+    return "reusable" if True in kinds else "own"
+
+
+def names_people(policy):
+    """True when a rule lets people in by naming them, so that its list can be added to."""
+    if not isinstance(policy, dict) or policy.get("decision") != "allow":
+        return False
+    return any(isinstance(rule, dict) and ("email" in rule or "email_domain" in rule)
+               for rule in _as_list(policy.get("include")))
+
+
+def kept_rules(groups):
+    """The shared rules at Cloudflare that DockFlare keeps for its own Access Groups: rule id -> the group's name.
+
+    DockFlare writes such a rule again from the group whenever the group is
+    saved or synced, so a change made to the rule itself would not last.
+    """
+    found = {}
+    for group_id, group in (groups or {}).items():
+        if not isinstance(group, dict):
+            continue
+        for key in ("cloudflare_policy_id", "cf_policy_id", "id"):
+            value = str(group.get(key) or "")
+            if _RULE_ID.match(value) and value != str(group_id):
+                found[value] = str(group.get("display_name") or group_id)
+                break
+    return found
+
+
+def same_rules(door, apps, chosen, kept=()):
+    """The other rules behind a door that read the same as one of its rules: [(application id, rule)].
+
+    These are the rules a change of a list "for the whole door" writes as
+    well. door is one entry of read()'s doors and apps the applications by
+    id. A shared rule that several applications link to comes once. Left out
+    are the rules of applications the gate does not change, and the shared
+    rules DockFlare keeps for its own Access Groups (kept).
+    """
+    mark = rule_mark(chosen)
+    found, seen = [], {chosen.get("id")}
+    for app_id in (door or {}).get("app_ids") or []:
+        app = apps.get(app_id)
+        if app is None or app.get("type") != "self_hosted" or app.get("extra"):
+            continue
+        for policy in people_policies(app["policies"]):
+            rule_id = policy.get("id")
+            if not rule_id or rule_id in seen or rule_mark(policy) != mark:
+                continue
+            if policy.get("reusable") and rule_id in kept:
+                continue
+            seen.add(rule_id)
+            found.append((app_id, policy))
+    return found
+
+
+def control_of(app, exact, host, known=True, path=""):
+    """What the gate can do about the door of one address.
+
+    app is the application that decides for the address and exact says whether
+    it names the address itself; path is the part after the name, if any.
+    Returns a dict:
+
+      mode   "own": the application is the address's own and is changed in place;
+             "new": the address has none of its own, so one is made for it;
+             "": the door cannot be changed from here, and why says why not
+      why    unread (the applications could not be read), wildcard (the address
+             is a pattern), path (a part of a name without an application of
+             its own: only a whole name gets one made), kind (not a self-hosted
+             application), settings (the application has settings the gate does
+             not know), mixed (it has both shared rules and rules of its own),
+             blocks (one of its rules blocks someone), or over_kind,
+             over_settings and over_blocks: the application that decides for
+             the name through a wildcard is of a kind, or has settings, the
+             gate does not know, or it blocks someone, so that no application
+             is made after it
+      form   for "own": how its rules are kept, own or reusable
+      lists  True when the lists of its rules can be changed
+    """
+    lists = bool(known and app and app.get("type") == "self_hosted" and not app.get("extra"))
+    if not known:
+        return {"mode": "", "why": "unread", "form": "", "lists": False}
+    if "*" in host:
+        return {"mode": "", "why": "wildcard", "form": "", "lists": lists}
+    if app is None or not exact:
+        if path:
+            return {"mode": "", "why": "path", "form": "", "lists": lists}
+        # The new application takes over the settings of the one that decided until now.
+        if app is not None and app.get("type") != "self_hosted":
+            return {"mode": "", "why": "over_kind", "form": "", "lists": False}
+        if app is not None and app.get("extra"):
+            return {"mode": "", "why": "over_settings", "form": "", "lists": False}
+        if app is not None and any(str(policy.get("decision")) in ("deny", "block") for policy in app["policies"]):
+            # Whoever is blocked there would no longer be blocked for this one name.
+            return {"mode": "", "why": "over_blocks", "form": "", "lists": lists}
+        return {"mode": "new", "why": "", "form": "", "lists": lists}
+    if app.get("type") != "self_hosted":
+        return {"mode": "", "why": "kind", "form": "", "lists": False}
+    if app.get("extra"):
+        return {"mode": "", "why": "settings", "form": "", "lists": False}
+    form = rules_form(app["policies"])
+    if form == "mixed":
+        return {"mode": "", "why": "mixed", "form": form, "lists": lists}
+    if any(str(policy.get("decision")) in ("deny", "block") for policy in app["policies"]):
+        return {"mode": "", "why": "blocks", "form": form, "lists": lists}
+    return {"mode": "own", "why": "", "form": "own" if form == "none" else form, "lists": lists}
+
+
 def _versions(tunnel):
     """The cloudflared versions a tunnel's connectors run. A WARP Connector reports none."""
     return sorted({c["version"] for c in tunnel["connectors"] if c["version"] and c["version"].lower() != "n/a"})
@@ -302,13 +455,17 @@ def read(inventory, describe, skip_hosts=(), now=None):
 
       services  one per address that is meant to lead somewhere, in the shape
                 gate_overview uses, with "source": "cloudflare"
-      doors     door id -> what is needed to build the door
+      doors     door id -> what is needed to build the door: its rules for
+                people, the applications behind it, and the one whose rules
+                are copied when another address is put behind the door
       routes    private networks the account's devices are carried to
       outside   names in DNS that do not pass Cloudflare at all
       notes     things that look wrong, each {"kind", ...}
       tunnels   every tunnel in short form
       enrol     who may enrol a device, where an application of the kind "warp" says so
       keys      what the sign-in log calls each service token -> its name
+      shared    the id of every reusable rule -> how many applications use it
+      users     the id of every reusable rule -> the ids of the applications that use it
     """
     now = now or datetime.datetime.now(datetime.timezone.utc)
     inventory = inventory or {}
@@ -366,7 +523,17 @@ def read(inventory, describe, skip_hosts=(), now=None):
         methods = sign_in_methods(policies, app["idps"])
         described = describe(policies, None, methods)
         door_id = door_key(policies, described, methods)
-        door = doors.setdefault(door_id, {"policies": policies, "methods": methods, "apps": [], "names": []})
+        door = doors.setdefault(door_id, {"policies": policies, "methods": methods, "apps": [], "names": [],
+                                          "app_ids": [], "members": [], "marks": {}})
+        if app["id"] in door["app_ids"]:
+            return door_id
+        door["app_ids"].append(app["id"])
+        door["members"].append(app)
+        for policy in policies:
+            # Every rule behind the door that reads the same, whichever application holds it.
+            found = door["marks"].setdefault(rule_mark(policy), [])
+            if policy.get("id") and policy["id"] not in found:
+                found.append(policy["id"])
         if app["name"] and app["name"] not in door["apps"]:
             door["apps"].append(app["name"])
         wanted = "bypass" if described["public"] or described["limited"] else "allow"
@@ -394,6 +561,8 @@ def read(inventory, describe, skip_hosts=(), now=None):
             "tag": label_of(host, zones),
             "hostname": host,
             "path": shown,
+            # The path as it is written at Cloudflare; never sent to the page.
+            "real_path": path,
             "address": host + shown,
             # A path with a wildcard or a hidden part cannot be opened as it stands.
             "url": None if host.startswith("*") or "*" in path or shown != path else "https://" + host + path,
@@ -419,6 +588,11 @@ def read(inventory, describe, skip_hosts=(), now=None):
             # What the sign-in log calls this address.
             "match": [(host + path).lower()],
             "app": {"name": app["name"], "wildcard": not exact, "address": app_host + mask_path(app_path)} if app else None,
+            # What the gate can change here, and the mark a change has to carry.
+            "control": dict(control_of(app, exact, host, apps_known, path), stamp=stamp(app) if apps_known else "",
+                            # The other addresses the same application stands in front of: they change with it.
+                            shares=sorted({split_address(other)[0] + mask_path(split_address(other)[1])
+                                           for other in app["domains"] if other != address}) if app and exact else []),
             "session": app["session"] if app else "",
             "policies": app["policies"] if app else [],
             "machines": machines,
@@ -515,6 +689,17 @@ def read(inventory, describe, skip_hosts=(), now=None):
                      "everyone": bool(people.get("everyone"))}
             break
 
+    for door in doors.values():
+        # One application speaks for the door: its rules are the ones another address gets a copy of.
+        model = min(door.pop("members"), key=lambda member: (member["name"].lower(), member["id"]))
+        door["model"] = model["id"]
+        people = people_policies(model["policies"])
+        lets_in = any(policy.get("decision") in ("allow", "bypass") for policy in people)
+        # How another address gets this door: by linking the shared rules it is made of ("reusable"), with
+        # a copy of its rules ("own"), or not at all (""): then nobody gets in, or it cannot be read in full.
+        door["form"] = ("" if not lets_in or model.get("extra") or model.get("type") != "self_hosted"
+                        else "reusable" if rules_form(people) == "reusable" else "own")
+
     routes = _routes(inventory, tunnels)
     carried = {}
     for route in inventory.get("routes") or []:
@@ -541,7 +726,21 @@ def read(inventory, describe, skip_hosts=(), now=None):
         "enrol": enrol,
         "keys": {token["client_id"]: token["name"] for token in tokens.values()
                  if token.get("client_id") and token.get("name")},
+        "shared": {rule_id: len(users) for rule_id, users in _users(inventory.get("apps") or []).items()},
+        "users": _users(inventory.get("apps") or []),
     }
+
+
+def _users(apps):
+    """The applications that use each reusable rule."""
+    used = {}
+    for app in apps:
+        for policy in app.get("policies") or []:
+            if isinstance(policy, dict) and policy.get("reusable") and policy.get("id"):
+                users = used.setdefault(policy["id"], [])
+                if app.get("id") not in users:
+                    users.append(app.get("id"))
+    return used
 
 
 def _routes(inventory, tunnels):

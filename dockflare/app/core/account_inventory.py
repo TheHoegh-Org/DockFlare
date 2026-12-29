@@ -50,6 +50,8 @@ failure becomes a status instead of an exception.
 """
 import concurrent.futures
 import datetime
+import hashlib
+import json
 import logging
 import re
 import threading
@@ -76,7 +78,9 @@ WORKERS = 8
 _TUNNEL_TARGET = re.compile(r"^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.cfargotunnel\.com\.?$")
 
 _lock = threading.Lock()
-_cache = {"account": None, "at": 0.0, "value": None, "busy": False}
+# "changes" counts the changes the gate made to applications; a refresh that was
+# under way while one was made holds an older answer and is not kept as fresh.
+_cache = {"account": None, "at": 0.0, "value": None, "busy": False, "changes": 0}
 
 
 def _status_of(exc):
@@ -248,6 +252,53 @@ def normalise_dns(row, zone_name):
 
 _POLICY_KEYS = ("id", "name", "decision", "include", "exclude", "require", "reusable")
 
+# What Cloudflare sets itself on an application and on a rule; never sent back in a change.
+APP_READ_ONLY = ("id", "uid", "aud", "created_at", "updated_at")
+RULE_READ_ONLY = ("id", "uid", "created_at", "updated_at", "reusable", "app_count", "app_id")
+# The settings of a self-hosted application that a change may send back as they were read.
+APP_SETTINGS = (
+    "domain", "type", "name", "allow_authenticate_via_warp", "allow_iframe", "allowed_idps", "app_launcher_visible",
+    "auto_redirect_to_identity", "cors_headers", "custom_deny_message", "custom_deny_url",
+    "custom_non_identity_deny_url", "custom_pages", "destinations", "eager_redirect_cookie_setting",
+    "enable_binding_cookie", "http_only_cookie_attribute", "logo_url", "mfa_config", "options_preflight_bypass",
+    "path_cookie_attribute", "read_service_tokens_from_header", "same_site_cookie_attribute", "self_hosted_domains",
+    "service_auth_401_redirect", "session_duration", "skip_interstitial", "tags",
+    "use_clientless_isolation_app_launcher_url",
+)
+# The settings of a rule that a change may send back as they were read.
+RULE_SETTINGS = (
+    "name", "decision", "include", "exclude", "require", "precedence", "session_duration", "approval_groups",
+    "approval_required", "connection_rules", "isolation_required", "mfa_config", "purpose_justification_prompt",
+    "purpose_justification_required",
+)
+
+
+# What Cloudflare counts or stamps by itself: it differs without anyone having changed the application.
+_COUNTED = ("updated_at", "app_count")
+
+
+def _steady(value):
+    if isinstance(value, dict):
+        return {key: _steady(item) for key, item in value.items() if key not in _COUNTED}
+    if isinstance(value, list):
+        return [_steady(item) for item in value]
+    return value
+
+
+def row_mark(row):
+    """A mark of everything Cloudflare holds of one application, its rules included.
+
+    Two reads give the same mark as long as nothing at all was changed about
+    the application in between: not a rule, not its name, not a setting.
+    """
+    text = json.dumps(_steady(row), sort_keys=True, default=str)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:24]
+
+
+def _unknown(row, known):
+    """The fields of a row that hold something and that a change could not send back unchanged."""
+    return sorted(key for key, value in row.items() if key not in known and value not in (None, "", [], {}))
+
 
 def _address(value):
     """An application's address: the name in lower case, the path as it was written."""
@@ -282,9 +333,11 @@ def normalise_app(row):
                 "protocol": _text(item.get("l4_protocol")).lower(),
             })
     policies = []
+    extra = _unknown(row, APP_SETTINGS + APP_READ_ONLY + ("policies",))
     for policy in row.get("policies") or []:
         if isinstance(policy, dict):
             policies.append({key: policy.get(key) for key in _POLICY_KEYS if policy.get(key) is not None})
+            extra.extend("policies." + key for key in _unknown(policy, RULE_SETTINGS + RULE_READ_ONLY))
     return {
         "id": _text(row.get("id") or row.get("uid")),
         "name": _text(row.get("name")),
@@ -295,6 +348,10 @@ def normalise_app(row):
         "policies": policies,
         "session": _text(row.get("session_duration")),
         "idps": [_text(idp) for idp in row.get("allowed_idps") or [] if _text(idp)],
+        # Settings the gate does not know. An application that has any is shown, but never changed from here.
+        "extra": sorted(set(extra)),
+        # Differs as soon as anything about the application differs. A change is only taken back while it is the same.
+        "mark": row_mark(row),
     }
 
 
@@ -405,12 +462,35 @@ def _fetch_worker_domains(account_id):
     return "ok", routes
 
 
-def _fetch_apps(account_id):
+def read_apps(account_id):
+    """Every Access application as Cloudflare gives it, asked now. Returns (status, rows, truncated).
+
+    This is what a change is worked out from: the rows hold every setting, so
+    that what is sent back leaves the rest of an application as it was.
+    """
     status, rows, truncated = _list(f"/accounts/{account_id}/access/apps")
     if status != "ok":
         return status, [], False
-    apps = [normalise_app(row) for row in rows]
-    return "ok", [app for app in apps if app["id"]], truncated
+    return "ok", [row for row in rows if _text(row.get("id") or row.get("uid"))], truncated
+
+
+def read_app_rules(account_id, app_id):
+    """The rules one application holds right now, every page of them. Returns (status, rows, truncated)."""
+    return _list(f"/accounts/{account_id}/access/apps/{app_id}/policies")
+
+
+def read_rule(account_id, rule_id):
+    """One shared (reusable) rule as Cloudflare holds it right now; None when it cannot be read."""
+    status, payload = _get(f"/accounts/{account_id}/access/policies/{rule_id}")
+    row = payload.get("result") if status == "ok" and isinstance(payload, dict) else None
+    return row if isinstance(row, dict) and row.get("id") else None
+
+
+def _fetch_apps(account_id):
+    status, rows, truncated = read_apps(account_id)
+    if status != "ok":
+        return status, [], False
+    return "ok", [normalise_app(row) for row in rows], truncated
 
 
 def _fetch_tokens(account_id):
@@ -564,6 +644,8 @@ def _blank(status, now):
 
 def _refresh(account_id, now):
     result = None
+    with _lock:
+        changes = _cache["changes"]
     try:
         result = _fetch(account_id)
         result["fetched_at"] = now
@@ -572,8 +654,11 @@ def _refresh(account_id, now):
     finally:
         with _lock:
             _cache["busy"] = False
-            if result is not None:
+            if result is not None and _cache["changes"] == changes:
                 _cache.update({"account": account_id, "at": time.monotonic(), "value": result})
+            elif result is not None and _cache["value"] is not None and _cache["account"] == account_id:
+                # An application was changed while this was read: what is kept is newer.
+                result = _cache["value"]
     return result
 
 
@@ -615,3 +700,21 @@ def forget_cached():
     """Drop the cached answer, so the next read asks Cloudflare again."""
     with _lock:
         _cache.update({"account": None, "at": 0.0, "value": None})
+        _cache["changes"] += 1
+
+
+def put_apps(account_id, apps):
+    """Put a list of applications that was just read into the cached answer.
+
+    After the gate changed an application the picture shows it at once this
+    way, without reading the whole account again. The rest of the answer is
+    kept: a change of an application moves no tunnel and no name. Returns
+    False when there is no answer to put them into.
+    """
+    with _lock:
+        _cache["changes"] += 1
+        cached = _cache["value"] if _cache["account"] == account_id else None
+        if cached is None or cached.get("status") != "ok":
+            return False
+        _cache["value"] = dict(cached, apps=list(apps), parts=dict(cached.get("parts") or {}, apps="ok"))
+        return True
