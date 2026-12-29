@@ -48,7 +48,7 @@ const SCREENS = [
     { name: 'wide-dark', width: 1440, height: 900, theme: 'dark' },
     { name: 'phone-light', width: 390, height: 844, theme: 'light' },
 ];
-const DASHBOARDS = ['full', 'doors', 'nolog', 'empty', 'big', 'hostile'];
+const DASHBOARDS = ['full', 'doors', 'nolog', 'empty', 'big', 'hostile', 'warp', 'nodevices'];
 
 let failures = 0;
 function report(ok, what, detail) {
@@ -138,7 +138,7 @@ async function changeDoor(page, groupId) {
 async function changesAsked(page) {
     const all = await (await page.request.get(base + '/__sample/requests')).json();
     return all.filter((request) => request.method !== 'GET')
-        .map((request) => request.method + ' ' + request.url.replace(/^.*\/access\//, '/access/'));
+        .map((request) => request.method + ' ' + request.url.replace(/^.*\/accounts\/[^/]+/, ''));
 }
 
 async function checkDoorSwitch(browser) {
@@ -168,6 +168,143 @@ async function checkDoorSwitch(browser) {
     }
     await page.request.get(base + '/__sample/fail-writes/0');
     await page.context().close();
+}
+
+// Your own devices: the second way in, the panel about them, and sharing a container privately.
+async function checkDevices(browser) {
+    const page = await openPage(browser, SCREENS[0]);
+    const dock = '#gate [data-g="dock"] ';
+    const reloaded = () => page.waitForResponse((response) => response.url().includes('/ui/gate/overview'));
+    const confirm = async (button) => {
+        const again = reloaded();
+        await page.locator(dock + button).click();
+        await page.locator('#dockflare-confirm-ok').click();
+        await again;
+        await page.waitForTimeout(600);
+    };
+    try {
+        const model = await load(page, 'warp');
+        // A container has one path, and one more for every reason its visitors were stopped.
+        const drawn = await page.evaluate(() => {
+            const containers = (selector) => new Set(Array.from(document.querySelectorAll(selector), (el) => el.dataset.id)).size;
+            return {
+                block: (document.querySelector('#gate .g-who.dev') || { textContent: '' }).textContent,
+                teal: containers('#gate .g-path.dev'),
+                amber: containers('#gate .g-path:not(.dev)'),
+                key: !!document.querySelector('#gate .g-keys i.v'),
+            };
+        });
+        report(/Your devices/.test(drawn.block) && /MacBook/.test(drawn.block) && /hjemme/.test(drawn.block),
+            'devices: the gate shows them as a second way in', drawn.block.replace(/\s+/g, ' ').slice(0, 60));
+        const fromDevices = model.services.filter((s) => s.kind === 'private' || s.door === 'g:only-my-devices').length;
+        report(drawn.teal === fromDevices && drawn.key, 'devices: their paths have a colour of their own, and the legend names it',
+            drawn.teal + ' of ' + fromDevices);
+        report(drawn.amber === model.services.filter((s) => s.status === 'running').length - fromDevices,
+            'devices: paths from the internet keep theirs', String(drawn.amber));
+
+        await pick(page, 'private:postgres');
+        const about = await page.locator(dock).innerText();
+        report(/postgres\.cloudflare-net:5432/.test(about) && /172\.18\.0\.40:5432/.test(about),
+            'devices: a shared container shows its private name and its address');
+        report(/Before it works on a device/.test(about) && /172\.16\.0\.0\/12/.test(about) && /100\.64\.0\.0\/10/.test(about),
+            'devices: and what the device profile still needs, for addresses and for names');
+        report(await chosenDoor(page) === 'Only your devices', 'devices: it is shown as reachable by your devices only', await chosenDoor(page));
+
+        await page.locator('#gate .g-who.dev [data-act="devices"]').click();
+        await page.waitForTimeout(300);
+        const pane = await page.evaluate(() => ({
+            title: (document.querySelector('#gate [data-g="dock"] h2') || { textContent: '' }).textContent,
+            focus: document.activeElement === document.querySelector('#gate [data-g="dock"] h2'),
+            devices: document.querySelectorAll('#gate .g-devs li').length,
+            needs: document.querySelectorAll('#gate .g-needs li').length,
+            reach: document.querySelectorAll('#gate .g-reach li').length,
+            offered: document.querySelectorAll('#gate .g-share li').length,
+            current: document.querySelectorAll('#gate .g-row.cur').length,
+        }));
+        report(pane.title === 'Your devices' && pane.focus, 'devices: the panel opens and takes the focus', pane.title);
+        report(pane.devices === 3 && pane.needs === 4 && pane.reach === 3 && pane.offered === 6 && pane.current === 0,
+            'devices: it lists the devices, what they need, what they reach and what could be shared', JSON.stringify(pane));
+
+        // Six are offered at first; the rest come with one click.
+        await page.locator(dock + '[data-act="share-all"]').click();
+        report(await page.locator('#gate .g-share li').count() === model.warp.containers.filter((c) => c.reachable).length,
+            'devices: every container that could be shared can be listed');
+        await confirm('button[data-act="share"][data-name="wiki"]');
+        let asked = await changesAsked(page);
+        report(asked.join(', ') === 'POST /teamnet/routes, POST /zerotrust/routes/hostname',
+            'devices: sharing a container asks Cloudflare for an address route and a name route', asked.join(', '));
+        const shared = await page.evaluate(() => ({
+            row: document.querySelectorAll('#gate .g-pick[data-id="private:wiki"]').length,
+            current: (document.querySelector('#gate .g-row.cur .g-pick') || { dataset: {} }).dataset.id || '',
+            said: (document.querySelector('#gate [data-g="lead"]') || { textContent: '' }).textContent,
+        }));
+        report(shared.row === 1 && shared.current === 'private:wiki' && /wiki is now shared privately/.test(shared.said),
+            'devices: the container is drawn, chosen and said to be shared', JSON.stringify(shared).slice(0, 120));
+
+        await page.request.get(base + '/__sample/load/warp');   // forgets what Cloudflare was asked
+        await load(page, 'warp');
+        await pick(page, 'private:postgres');
+        await confirm('button[data-act="unshare"]');
+        asked = (await changesAsked(page)).sort();
+        report(asked.join(', ') === 'DELETE /teamnet/routes/route-ip-30, DELETE /zerotrust/routes/hostname/route-name-30',
+            'devices: to stop sharing removes both routes', asked.join(', '));
+        report(await page.locator('#gate .g-pick[data-id="private:postgres"]').count() === 0
+            && await page.locator(dock + 'h2').innerText() === 'Your devices',
+            'devices: the container is gone from the gate, and the panel about the devices is back');
+
+        await page.request.get(base + '/__sample/fail-writes/1');
+        await page.locator(dock + 'button[data-act="share"][data-name="admin"]').click();
+        await page.locator('#dockflare-confirm-ok').click();
+        await page.locator('#gate .g-warn', { hasText: 'did not confirm' }).waitFor({ timeout: 10000 });
+        report(await page.locator('#gate .g-pick[data-id="private:admin"]').count() === 0,
+            'devices: a share Cloudflare refuses is said in words and shares nothing');
+        await pick(page, 'private:portainer');
+        await page.locator(dock + 'button[data-act="unshare"]').click();
+        await page.locator('#dockflare-confirm-ok').click();
+        await page.locator('#gate .g-warn', { hasText: 'keeps trying' }).first().waitFor({ timeout: 10000 });
+        await page.waitForTimeout(600);
+        report(/Sharing is being stopped/.test(await page.locator(dock).innerText()) && await chosenDoor(page) === 'Nobody: stop sharing',
+            'devices: a stop Cloudflare does not confirm stays visible as being closed', await chosenDoor(page));
+        await page.request.get(base + '/__sample/fail-writes/0');
+
+        await load(page, 'full');
+        await pick(page, 'app.example.com');
+        const made = reloaded();
+        await changeDoor(page, 'only-my-devices');
+        await made;
+        await page.waitForTimeout(600);
+        asked = await changesAsked(page);
+        report(await chosenDoor(page) === 'Only my devices' && asked[0] === 'POST /devices/posture' && asked.includes('POST /access/apps'),
+            'devices: the door "Only my devices" is made the first time it is chosen', asked.join(', '));
+        report(/Is it one of your devices\?/.test(await page.locator(dock).innerText()),
+            'devices: and it shows its device check');
+        report(page.problems.filter((problem) => !/^502 /.test(problem)).length === 0, 'devices: no errors on the page',
+            page.problems.slice(0, 3).join('; '));
+        if (shots) {
+            await load(page, 'warp');
+            await page.locator('#gate .g-who.dev [data-act="devices"]').click();
+            await page.waitForTimeout(300);
+            await page.screenshot({ path: path.join(shots, 'warp-devices-panel-' + SCREENS[0].name + '.png'), fullPage: true });
+        }
+    } catch (error) {
+        report(false, 'devices', error.message.split('\n')[0]);
+    }
+    await page.request.get(base + '/__sample/fail-writes/0');
+    await page.context().close();
+
+    const phone = await openPage(browser, SCREENS[1]);
+    try {
+        await load(phone, 'warp');
+        await phone.locator('#gate .g-ldev [data-act="devices"]').click();
+        await phone.waitForTimeout(300);
+        const wide = await fits(phone);
+        report(await phone.locator(dock + 'h2').innerText() === 'Your devices' && !wide,
+            'devices: on a phone the panel opens from the list and fits the screen', wide);
+        report(phone.problems.length === 0, 'devices: no errors on the phone page', phone.problems.slice(0, 3).join('; '));
+    } catch (error) {
+        report(false, 'devices on a phone', error.message.split('\n')[0]);
+    }
+    await phone.context().close();
 }
 
 async function checkKeyboard(browser) {
@@ -345,6 +482,7 @@ async function checkSetup(browser) {
             for (const screen of SCREENS) await checkDashboard(browser, scenario, screen);
         }
         await checkDoorSwitch(browser);
+        await checkDevices(browser);
         await checkKeyboard(browser);
         await checkSignIn(browser);
         await checkSignInMotion(browser);

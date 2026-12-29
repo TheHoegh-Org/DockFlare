@@ -29,6 +29,7 @@ writes go to a temporary folder that is removed again.
 import atexit
 import copy
 import datetime
+import ipaddress
 import json
 import logging
 import os
@@ -48,6 +49,8 @@ SCENARIOS = {
     "hostile": "like full, with names and addresses that try to inject markup",
     "login": "like full, with the sign-in page in front",
     "setup": "a fresh install: the setup wizard",
+    "warp": "like full, with your own devices: an address only they can open and two containers shared privately",
+    "nodevices": "like warp, but the API token may not read devices, their settings or device checks",
 }
 
 # The sign-in page of the "login" scenario accepts these.
@@ -62,6 +65,20 @@ TUNNEL = "11111111-2222-3333-4444-555555555555"
 IDP_PIN = "idp-otp-0001"
 IDP_GOOGLE = "idp-google-0002"
 AGENT_ID = "agent-nas-01-aaaaaaaaaaaaaaaaaaaaaaaa"
+# The Docker network of DockFlare's own cloudflared, and the device check behind "Only my devices".
+NETWORK = "cloudflare-net"
+SUBNET = "172.18.0.0/16"
+DEVICE_CHECK = "chk-gateway-0001"
+TEAM = "hjemme"
+# The range the sample account answers private names from. This is the one
+# older accounts have: it lies inside what a new device profile leaves outside
+# the client, so the gate has something to ask for. Newer accounts answer from
+# a public range (172.64.128.0/20) that no profile leaves out.
+NAMES_SUBNET = "100.80.0.0/16"
+
+# What a new device profile leaves outside the client, as Cloudflare lists it.
+SPLIT_EXCLUDE = ["10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24",
+                 "192.168.0.0/16", "224.0.0.0/24", "240.0.0.0/4", "255.255.255.255/32", "fe80::/10"]
 
 # Markup that must never run, or even become an element, wherever it is shown.
 HOSTILE = '"><img src=x onerror="window.__injected=(window.__injected||0)+1">'
@@ -77,9 +94,10 @@ def container_id(number):
 class Cloudflare:
     """Answers what DockFlare asks api.cloudflare.com.
 
-    It keeps the two things the gate view changes, Access applications and
-    reusable Access policies, so a change can be read back the way it can at
-    Cloudflare. Everything else gets a fixed answer.
+    It keeps the things the gate view changes: Access applications, reusable
+    Access policies, device checks and the routes of privately shared
+    containers, so a change can be read back the way it can at Cloudflare.
+    Everything else gets a fixed answer.
     """
 
     def __init__(self):
@@ -90,6 +108,16 @@ class Cloudflare:
         self.log_page = 1000      # the most rows one answer from the sign-in log holds
         self.apps = {}            # Access applications by id
         self.policies = {}        # reusable Access policies by id
+        self.devices = []         # enrolled devices, as the device list gives them
+        self.device_page = 100    # the most devices one answer holds
+        self.devices_refused = False  # the token may not read devices, their settings or device checks
+        self.proxy = {"tcp": False, "udp": False}  # whether Gateway carries the devices' traffic
+        self.split_exclude = list(SPLIT_EXCLUDE)   # the default profile's Split Tunnels, in Exclude mode
+        self.split_include = []   # when filled, the profile is in Include mode
+        self.checks = {}          # device checks by id
+        self.routes = {}          # address routes by id
+        self.name_routes = {}     # name routes by id
+        self.names_refused = False  # name routes are not taken
 
     def changes(self):
         """The changes DockFlare asked for so far: (method, path below the account)."""
@@ -110,6 +138,11 @@ class Cloudflare:
             collection = "/accounts/%s/access/%s" % (ACCOUNT, name)
             if path == collection or path.startswith(collection + "/"):
                 return self._kept(kept, method, path[len(collection) + 1:], params, body)
+        account = "/accounts/" + ACCOUNT
+        if path.startswith(account + "/"):
+            answer = self._zero_trust(method, path[len(account):], params, body)
+            if answer is not None:
+                return answer
         if method != "GET":
             return 200, _success({"id": "fake-%08x" % random.getrandbits(32)})
 
@@ -149,6 +182,81 @@ class Cloudflare:
 
         return 200, _success([], result_info=_one_page(0))
 
+    def _zero_trust(self, method, path, params, body):
+        """Devices, their settings, device checks and private routes. None for any other path."""
+        if path == "/access/organizations":
+            return 200, _success({"name": TEAM, "auth_domain": TEAM + ".cloudflareaccess.com",
+                                  "allow_authenticate_via_warp": False})
+        if path.startswith("/devices"):
+            if self.devices_refused:
+                return 403, _failure(10000, "Authentication error")
+            if path == "/devices/physical-devices":
+                start = int(params.get("cursor") or 0)
+                size = min(int(params.get("per_page") or 50), self.device_page)
+                more = start + size < len(self.devices)
+                return 200, _success(self.devices[start:start + size],
+                                     result_info={"cursor": str(start + size) if more else "", "per_page": size})
+            if path == "/devices/settings":
+                return 200, _success({"gateway_proxy_enabled": self.proxy["tcp"],
+                                      "gateway_udp_proxy_enabled": self.proxy["udp"], "use_zt_virtual_ip": False})
+            if path == "/devices/policy/include":
+                return 200, _success([{"address": item, "description": ""} for item in self.split_include])
+            if path == "/devices/policy/exclude":
+                return 200, _success([] if self.split_include
+                                     else [{"address": item, "description": ""} for item in self.split_exclude])
+            if path == "/devices/posture" or path.startswith("/devices/posture/"):
+                return self._kept(self.checks, method, path[len("/devices/posture") + 1:], params, body)
+            return None
+        if path == "/zerotrust/subnets/initial_resolved_ip/v4":
+            if self.devices_refused:
+                return 403, _failure(10000, "Authentication error")
+            return 200, _success({"id": "subnet-names-v4", "network": NAMES_SUBNET, "subnet_type": "initial_resolved_ip",
+                                  "is_default_network": True, "name": "", "comment": ""})
+        if path == "/teamnet/routes" or path.startswith("/teamnet/routes/"):
+            return self._route(self.routes, "network", method, path[len("/teamnet/routes") + 1:], params, body)
+        names = "/zerotrust/routes/hostname"
+        if path == names or path.startswith(names + "/"):
+            if self.names_refused and method == "POST":
+                return 400, _failure(1004, "This hostname is not accepted.")
+            return self._route(self.name_routes, "hostname", method, path[len(names) + 1:], params, body)
+        return None
+
+    @staticmethod
+    def _route(kept, key, method, item_id, params, body):
+        """Routes: each address or name once, and lists that can be filtered and come in pages."""
+        if item_id:
+            if item_id not in kept:
+                return 404, _failure(1003, "not found")
+            if method == "DELETE":
+                return 200, _success(dict(kept.pop(item_id), deleted_at="2026-01-01T00:00:00Z"))
+            return 200, _success(kept[item_id])
+        if method == "POST":
+            value = str((body or {}).get(key) or "").lower()
+            if not value or not (body or {}).get("tunnel_id"):
+                return 400, _failure(1002, "bad request")
+            if any(row[key] == value for row in kept.values()):
+                return 409, _failure(1004, "This route already exists.")
+            route_id = "route-%08x" % random.getrandbits(32)
+            kept[route_id] = {"id": route_id, key: value, "tunnel_id": body["tunnel_id"],
+                              "tunnel_name": "dockflare-tunnel" if body["tunnel_id"] == TUNNEL else "another-tunnel",
+                              "comment": str(body.get("comment") or ""), "tun_type": "cfd_tunnel",
+                              "created_at": "2026-01-01T00:00:00Z", "deleted_at": None}
+            return 200, _success(kept[route_id])
+        rows = list(kept.values())
+        if params.get("tunnel_id"):
+            rows = [row for row in rows if row["tunnel_id"] == params["tunnel_id"]]
+        if params.get("hostname"):
+            rows = [row for row in rows if str(params["hostname"]).lower() in row.get("hostname", "")]
+        if params.get("network_subset"):   # routes that lie inside this range
+            wanted = ipaddress.ip_network(params["network_subset"], strict=False)
+            rows = [row for row in rows if _inside(ipaddress.ip_network(row["network"]), wanted)]
+        if params.get("network_superset"):  # routes that hold this range
+            wanted = ipaddress.ip_network(params["network_superset"], strict=False)
+            rows = [row for row in rows if _inside(wanted, ipaddress.ip_network(row["network"]))]
+        size = int(params.get("per_page") or 20)
+        start = (int(params.get("page") or 1) - 1) * size
+        return 200, _success(rows[start:start + size], result_info=_one_page(len(rows)))
+
     @staticmethod
     def _kept(kept, method, item_id, params, body):
         """Read or change one of the kept collections."""
@@ -184,13 +292,40 @@ def _one_page(count):
     return {"page": 1, "per_page": 50, "total_pages": 1, "count": count, "total_count": count}
 
 
+def _inside(network, other):
+    """True when network lies inside other, or is the same range."""
+    return network.version == other.version and network.subnet_of(other)
+
+
+def container_ip(number):
+    """The address a sample container has on the tunnel's Docker network."""
+    return "172.18.0.%d" % (number + 10)
+
+
 class Container:
-    def __init__(self, number, name, status="running"):
+    """One container, with the fields of Docker's container listing that DockFlare reads."""
+
+    def __init__(self, number, name, status="running", ports=(), on_network=True):
         self.id = container_id(number)
         self.name = name
         self.status = status
         self.labels = {}
-        self.attrs = {"Names": ["/" + name]}
+        network = ({NETWORK: {"IPAddress": container_ip(number) if status == "running" else "", "IPPrefixLen": 16}}
+                   if on_network else {"bridge": {"IPAddress": "172.17.0.%d" % (number + 10), "IPPrefixLen": 16}})
+        self.attrs = {"Names": ["/" + name], "State": status,
+                      "Ports": [{"PrivatePort": port, "Type": "tcp"} for port in ports],
+                      "NetworkSettings": {"Networks": network}}
+
+    def stop(self):
+        """Stop, the way Docker shows it: not running, and without an address."""
+        self.status = self.attrs["State"] = "exited"
+        for endpoint in self.attrs["NetworkSettings"]["Networks"].values():
+            endpoint["IPAddress"] = ""
+
+    def start(self, address):
+        """Start on the tunnel's network with the address Docker hands out this time."""
+        self.status = self.attrs["State"] = "running"
+        self.attrs["NetworkSettings"]["Networks"][NETWORK]["IPAddress"] = address
 
 
 class Docker:
@@ -199,9 +334,15 @@ class Docker:
     def __init__(self, containers):
         self.containers = self
         self._items = list(containers)
+        self.waiting_events = []   # what the event stream reports next, oldest first
 
     def list(self, all=False, **_filters):  # pylint: disable=redefined-builtin
         return [item for item in self._items if all or item.status == "running"]
+
+    def events(self, **_options):
+        """Report the waiting events, then end the way a stream that broke does."""
+        while self.waiting_events:
+            yield self.waiting_events.pop(0)
 
     def get(self, wanted):
         for item in self._items:
@@ -376,13 +517,75 @@ def _door_rules(now):
     }
 
 
-def _containers():
+def _containers(devices_side=False):
     names = {1: "webapp", 2: "grafana", 3: "api", 7: "docs", 8: "wiki", 9: "jellyfin", 10: "portal", 11: "shop",
              12: "blog", 13: "legacy", 14: "ghost", 15: "loose", 16: "admin"}
-    items = [Container(number, name) for number, name in sorted(names.items())]
+    ports = {1: [8080], 2: [3000], 3: [9000], 7: [8000], 8: [3001], 9: [8096]}
+    items = [Container(number, name, ports=ports.get(number, ())) for number, name in sorted(names.items())]
     items.append(Container(5, "staging", status="exited"))
     items.extend(Container(40 + i, "service-%d" % i) for i in range(14))
+    if devices_side:
+        items.extend([
+            Container(30, "postgres", ports=[5432]),
+            Container(31, "homeassistant", ports=[8123]),
+            Container(32, "portainer", ports=[8000, 9443]),
+            # Running, but on another Docker network: the tunnel cannot reach it.
+            Container(33, "backup", on_network=False),
+        ])
     return items
+
+
+def _devices(now):
+    """Three enrolled devices, shaped like Cloudflare's device list."""
+    def device(number, name, kind, model, email, minutes_ago):
+        seen = (now - datetime.timedelta(minutes=minutes_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {"id": "device-%04d" % number, "name": name, "device_type": kind, "model": model,
+                "os_version": "18.2", "client_version": "2026.1.150.0", "active_registrations": 1,
+                "last_seen_at": seen, "last_seen_user": {"email": email, "name": email.split("@")[0]},
+                "created_at": "2025-06-01T08:00:00Z", "updated_at": seen, "deleted_at": None}
+    return [
+        device(1, "MacBook", "mac", "MacBookPro18,3", "mig@example.com", 2),
+        device(2, "iPhone", "ios", "iPhone16,1", "mig@example.com", 9),
+        device(3, "iPad", "ios", "iPad14,3", "familie@example.com", 60 * 26),
+    ]
+
+
+def _device_group():
+    """The access group "Only my devices", as DockFlare creates it."""
+    return {"id": "only-my-devices", "display_name": "Only my devices", "session_duration": "24h",
+            "app_launcher_visible": False, "auto_redirect_to_identity": False, "public_mode": False,
+            "allowed_idps": [], "system_policy": True, "deletable": False,
+            "cloudflare_policy_id": "pol-only-my-devices", "cf_policy_id": "pol-only-my-devices",
+            "policies": [{"name": "DockFlare-AccessGroup-only-my-devices", "decision": "allow",
+                          "include": [{"everyone": {}}],
+                          "require": [{"device_posture": {"integration_uid": DEVICE_CHECK}}]}]}
+
+
+def private_entry(number, name, ports, hostname=True, state="active"):
+    """One privately shared container, as DockFlare keeps it in its state."""
+    active = state == "active"
+    return {"name": name, "container_id": container_id(number), "network": NETWORK, "tunnel_id": TUNNEL,
+            "ip": container_ip(number) if active else "", "subnet": SUBNET, "ports": list(ports),
+            "route_id": "route-ip-%d" % number if active else None, "route_owned": True,
+            "hostname": "%s.%s" % (name, NETWORK) if hostname else "",
+            "hostname_route_id": "route-name-%d" % number if hostname else None, "hostname_owned": True,
+            "name_state": "ok" if hostname else "refused", "state": state, "error": "",
+            "since": "2026-01-01T00:00:00Z", "updated": "2026-01-01T00:00:00Z"}
+
+
+def _routes_at_cloudflare(entries):
+    """The routes Cloudflare holds for the privately shared containers."""
+    def route(route_id, key, value, name):
+        return {"id": route_id, key: value, "tunnel_id": TUNNEL, "tunnel_name": "dockflare-tunnel",
+                "comment": "DockFlare private access: " + name, "tun_type": "cfd_tunnel",
+                "created_at": "2026-01-01T00:00:00Z", "deleted_at": None}
+    addresses, names = {}, {}
+    for entry in entries.values():
+        if entry["route_id"]:
+            addresses[entry["route_id"]] = route(entry["route_id"], "network", entry["ip"] + "/32", entry["name"])
+        if entry["hostname_route_id"]:
+            names[entry["hostname_route_id"]] = route(entry["hostname_route_id"], "hostname", entry["hostname"], entry["name"])
+    return addresses, names
 
 
 def _sign_in_row(now, minutes_ago, app_uid, domain, email, allowed, connection, rnd):
@@ -496,6 +699,7 @@ class World:
         self.data_dir = data_dir
         self.scenario = None
         self.now = None
+        self.docker = None
 
     def load(self, scenario="full"):
         """Throw away the current sample state and build the named scenario."""
@@ -503,7 +707,7 @@ class World:
             raise ValueError("Unknown scenario %r. Known: %s" % (scenario, ", ".join(SCENARIOS)))
         import app as app_package
         from app import cloudflared_agent_state, tunnel_state
-        from app.core import access_log, state_manager
+        from app.core import access_log, private_access, state_manager, warp_status
         from app.web import config_loader, routes
 
         now = datetime.datetime.now(UTC)
@@ -514,6 +718,16 @@ class World:
         cloudflare.log_refused = scenario == "nolog"
         cloudflare.log_page = 1000
         cloudflare.sign_ins = _door_sign_ins(now) if scenario == "doors" else _full_sign_ins(now)
+        # Unless the scenario is about them: an account without devices, with Cloudflare's defaults.
+        devices_side = scenario in ("warp", "nodevices")
+        cloudflare.devices = _devices(now) if devices_side else []
+        cloudflare.device_page = 100
+        cloudflare.devices_refused = scenario == "nodevices"
+        cloudflare.proxy = {"tcp": devices_side, "udp": False}
+        cloudflare.split_exclude, cloudflare.split_include = list(SPLIT_EXCLUDE), []
+        cloudflare.checks = ({DEVICE_CHECK: {"id": DEVICE_CHECK, "name": "DockFlare: enrolled device", "type": "gateway"}}
+                             if devices_side else {})
+        cloudflare.names_refused = False
 
         for name in ("dockflare_config.dat", "dockflare.key"):
             leftover = os.path.join(self.data_dir, name)
@@ -568,24 +782,45 @@ class World:
             cloudflare.sign_ins.insert(0, dict(
                 _sign_in_row(now, 1, "app-grafana", "grafana.example.com", "evil" + HOSTILE + "@example.net", False, "x", rnd),
                 ray_id="ray" + HOSTILE))
+        shared = {}
+        if devices_side:
+            # One address that only the account's own devices open, and two containers without any address.
+            groups["only-my-devices"] = _device_group()
+            rules["ha.example.com"] = rule("ha.example.com", "http://homeassistant:8123", container_id(31),
+                                           groups=["only-my-devices"], app_id="app-ha")
+            rnd = random.Random(3)
+            for minutes_ago, email, allowed in ((6, "mig@example.com", True), (41, "familie@example.com", True),
+                                                (75, "mig@example.com", False), (190, "mig@example.com", True)):
+                cloudflare.sign_ins.append(_sign_in_row(now, minutes_ago, "app-ha", "ha.example.com", email, allowed,
+                                                        "onetimepin", rnd))
+            cloudflare.sign_ins.sort(key=lambda row: row["created_at"], reverse=True)
+            shared = {"postgres": private_entry(30, "postgres", [5432]),
+                      "portainer": private_entry(32, "portainer", [8000, 9443])}
 
         cloudflare.apps = _apps_at_cloudflare(rules, {"example.org": "app-zone-org"} if scenario == "doors" else {})
         cloudflare.policies = _policies_at_cloudflare(groups)
+        cloudflare.routes, cloudflare.name_routes = _routes_at_cloudflare(shared)
 
         with state_manager.state_lock:
+            state_manager.state_extensions.pop(private_access.STATE_KEY, None)
+            if shared:
+                state_manager.state_extensions[private_access.STATE_KEY] = {"entries": shared}
             for store, content in ((state_manager.managed_rules, rules), (state_manager.access_groups, groups),
                                    (state_manager.identity_providers, _identity_providers()),
                                    (state_manager.agents, agents)):
                 store.clear()
                 store.update(content)
         access_log.forget_cached()
+        warp_status.forget_cached()
+        private_access.forget_retries()
 
         tunnel_state.update({"id": TUNNEL, "name": "dockflare-tunnel", "token": "x" * 40,
                              "status_message": "Tunnel ready", "error": None})
         cloudflared_agent_state.update({"container_status": "running", "last_action_status": None})
-        docker = Docker(_containers())
+        docker = Docker(_containers(devices_side))
         app_package.docker_client = docker
         routes.docker_client = docker
+        self.docker = docker
         return self
 
 

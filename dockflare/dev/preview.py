@@ -70,7 +70,7 @@ def add_sample_routes(world):
 
 
 def main(argv=None):
-    scenarios = "\n".join("  %-8s %s" % (name, text) for name, text in sample.SCENARIOS.items())
+    scenarios = "\n".join("  %-10s %s" % (name, text) for name, text in sample.SCENARIOS.items())
     parser = argparse.ArgumentParser(
         description="Run DockFlare's web interface on sample data. Nothing is sent to Docker or Cloudflare.",
         epilog="scenarios:\n" + scenarios, formatter_class=argparse.RawDescriptionHelpFormatter)

@@ -72,7 +72,7 @@ class OverviewRouteTest(SampleWorldCase):
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         model = response.get_json()
         self.assertEqual(model["totals"], {"services": 14, "running": 13, "stopped": 1,
-                                           "open": 2, "asking": 6, "unknown": 6})
+                                           "open": 2, "asking": 6, "unknown": 6, "private": 0})
         self.assertEqual(model["tunnel"], {"state": "running", "name": "dockflare-tunnel"})
         self.assertTrue(model["csrf"])
         self.assertEqual(model["unshared"]["total"], 16)
@@ -255,7 +255,7 @@ class PagesTest(unittest.TestCase):
         return WORLD.app.test_client().get(path)
 
     def test_the_dashboard_renders_in_every_scenario(self):
-        for scenario in ("full", "doors", "nolog", "empty", "big", "hostile"):
+        for scenario in ("full", "doors", "nolog", "empty", "big", "hostile", "warp", "nodevices"):
             with self.subTest(scenario=scenario):
                 response = self.page(scenario)
                 self.assertEqual(response.status_code, 200)

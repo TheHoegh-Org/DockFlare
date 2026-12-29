@@ -348,7 +348,7 @@ class OverviewEdgesTest(unittest.TestCase):
         self.assertEqual(len(model["services"]), 1)
         door = model["doors"][0]
         self.assertEqual((door["kind"], door["broken"], door["missing_groups"]), ("broken", "missing", ["gone"]))
-        self.assertEqual(door["checks"], {"where": None, "who": None, "list": None})
+        self.assertEqual(door["checks"], {"where": None, "who": None, "list": None, "device": None})
         self.assertEqual(model["totals"]["unknown"], 1)
 
     def test_a_door_whose_group_has_no_rules_is_broken_too(self):
