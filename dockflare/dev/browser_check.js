@@ -319,7 +319,7 @@ async function checkAccount(browser) {
     try {
         const model = await load(page, 'account');
         const made = model.services.filter((service) => service.source === 'cloudflare');
-        report(made.length === 12, 'account: twelve entries come from the rest of the account', String(made.length));
+        report(made.length === 13, 'account: thirteen entries come from the rest of the account', String(made.length));
 
         const lead = await text('#gate [data-g="lead"]');
         report(/At Cloudflare: /.test(lead) && /not connected/.test(lead) && /deleted tunnel/.test(lead),
@@ -374,10 +374,15 @@ async function checkAccount(browser) {
             books.slice(0, 200));
         report(/The key .old-script. ran out/.test(books), 'account: a key that ran out is called out');
         report(/Made at Cloudflare, outside DockFlare/.test(books), 'account: it says the address was made outside DockFlare');
-        const doorButtons = await page.locator(dock + ' button[data-act="door"]').count();
-        const editButton = await page.locator(dock + ' [data-act="edit"]').count();
-        report(doorButtons === 0 && editButton === 0, 'account: such an address offers no door to switch to and no editing',
-            doorButtons + ' door buttons, ' + editButton + ' edit buttons');
+        // It can be moved behind the other doors that were made at Cloudflare, and nowhere else.
+        const ownDoors = await page.locator(dock + ' button[data-act="door"]').count();
+        const ownEditor = await page.locator(dock + ' [data-act="edit"]').count();
+        const others = model.doors.filter((door) => door.source === 'cloudflare' && door.copy
+            && door.id !== made.find((service) => service.id === 'cf:books.example.org').door).length;
+        const offered = await page.locator(dock + ' button[data-act="acc-door"]').count();
+        report(ownDoors === 0 && ownEditor === 0 && offered === others && others > 0,
+            'account: such an address is offered the other doors made at Cloudflare, and none of DockFlare\'s own',
+            offered + ' of ' + others + ' doors, ' + ownDoors + ' own doors, ' + ownEditor + ' own editors');
         await page.locator(dock + ' .g-reach button[data-act="pick"]').click();
         await page.waitForTimeout(200);
         const hook = await text(dock);
@@ -435,6 +440,502 @@ async function checkAccount(browser) {
         report(false, 'account, phone', error.message.split('\n')[0]);
     }
     await phone.context().close();
+}
+
+// What a change of something made at Cloudflare sent: every change, with its body.
+async function changesSent(page) {
+    return (await page.request.get(base + '/__sample/changes')).json();
+}
+
+function sentLines(changes) {
+    return changes.map((change) => change.method + ' ' + change.path);
+}
+
+// Say yes to the question on the page, and wait until the page shows how the change went.
+async function confirmChange(page, route) {
+    const answered = page.waitForResponse((response) => response.url().includes(route) && response.request().method() === 'POST',
+        { timeout: 15000 });
+    await page.locator('#dockflare-confirm-ok').click();
+    await answered;
+    await page.locator('#gate [data-g="notice"]').waitFor({ timeout: 15000 });
+    await page.waitForTimeout(150);
+}
+
+// Moving an address that was made at Cloudflare behind another door, changing a list, and taking both back.
+async function checkControl(browser) {
+    const page = await openPage(browser, SCREENS[0]);
+    const dock = '#gate [data-g="dock"]';
+    const text = (selector) => page.evaluate((sel) => {
+        const el = document.querySelector(sel);
+        return el ? el.textContent.replace(/\s+/g, ' ').trim() : '';
+    }, selector);
+    const notice = () => text('#gate [data-g="notice"]');
+    const asked = () => text('dialog[open]');
+    const doorButton = (name) => page.locator(dock + ' button[data-act="acc-door"]', { hasText: name });
+    const overview = async () => (await page.request.get(base + '/ui/gate/overview')).json();
+    const address = (model, id) => model.services.find((service) => service.id === id);
+    const people = (model, id) => address(model, id).rules.map((rule) => rule.include.map((term) => term.v).join('+')).join(' | ');
+    try {
+        // --- looking changes nothing ---------------------------------------------------
+        await load(page, 'account');
+        await pick(page, 'cf:notes.example.org');
+        report(await chosenDoor(page) === 'Owner', 'control: an address made at Cloudflare shows its door', await chosenDoor(page));
+        await page.locator(dock + ' [data-act="acc-edit"]').click();
+        report(await page.evaluate(() => document.activeElement.getAttribute('data-g')) === 'who',
+            'control: opening a list puts the cursor in its box');
+        await page.locator(dock + ' [data-g="who"]').fill('anna@example.com');
+        await page.keyboard.press('Enter');
+        await page.locator(dock + ' [data-act="acc-cancel"]').click();
+        await doorButton('Readers').click();
+        report(/notes\.example\.org uses the door .Readers./.test(await asked()) && /anna@example\.com and jonas@example\.org get through it/.test(await asked())
+            && /Access application .Notes./.test(await asked()) && /Undo takes it back/.test(await asked()),
+            'control: before a move the page says what changes, who gets through and that it can be undone', (await asked()).slice(0, 200));
+        await page.locator('#dockflare-confirm-cancel').click();
+        await page.waitForTimeout(200);
+        report((await changesSent(page)).length === 0 && await chosenDoor(page) === 'Owner',
+            'control: looking, typing and saying no change nothing at Cloudflare', sentLines(await changesSent(page)).join(', '));
+
+        // --- an address with an application of its own moves behind another door --------------
+        await doorButton('Readers').click();
+        await confirmChange(page, '/ui/gate/account/door');
+        let sent = await changesSent(page);
+        report(sent.length === 1 && sent[0].method === 'PUT' && sent[0].path === '/access/apps/acc-notes/policies/pol-02-owner'
+            && JSON.stringify(sent[0].body.include) === JSON.stringify([{ email: { email: 'anna@example.com' } }, { email: { email: 'jonas@example.org' } }]),
+            'control: a move rewrites the rule of the application in place, in one request', sentLines(sent).join(', '));
+        report(await chosenDoor(page) === 'Readers' && /notes now uses the door .Readers.\. ?Undo/.test(await notice()),
+            'control: the page shows the new door and offers Undo', await notice());
+        let model = await overview();
+        report(address(model, 'cf:notes.example.org').door === address(model, 'cf:books.example.org').door,
+            'control: the picture puts the address behind the same door as the one it was copied from');
+        report(page.problems.length === 0, 'control: no errors on the page after a move', page.problems.slice(0, 3).join('; '));
+
+        // --- the last change is kept, and can be taken back from the account pane ---------------
+        await page.locator('#gate [data-g="lead"] [data-act="account"]').click();
+        await page.waitForTimeout(200);
+        report(/The last change made here/.test(await text(dock)) && /notes\.example\.org was moved behind the door .Readers./.test(await text(dock + ' .g-chg')),
+            'control: the account pane names the last change', await text(dock + ' .g-chg'));
+        await page.locator(dock + ' [data-act="acc-undo"]').click();
+        report(/Take the last change back\?/.test(await asked()) && /puts back what stood at Cloudflare before/.test(await asked()),
+            'control: Undo asks first', (await asked()).slice(0, 160));
+        await confirmChange(page, '/ui/gate/account/undo');
+        model = await overview();
+        report(/Taken back\. notes\.example\.org is as it was before/.test(await notice()) && people(model, 'cf:notes.example.org') === 'mig@example.com'
+            && address(model, 'cf:notes.example.org').door === address(model, 'cf:shop.example.org').door && !model.account.change,
+            'control: Undo puts the old rule back, and then there is nothing left to undo', await notice());
+        report(await page.locator('#gate [data-act="acc-undo"]').count() === 0, 'control: Undo is gone once it was used');
+
+        // --- a list: one address, or everything behind the door ------------------------------------
+        await load(page, 'account');
+        await pick(page, 'cf:notes.example.org');
+        await page.locator(dock + ' [data-act="acc-edit"]').click();
+        await page.locator(dock + ' [data-act="acc-drop"]').click();
+        report(await page.locator(dock + ' [data-act="acc-save"]').isDisabled() && /A rule has to name someone/.test(await text(dock + ' .g-ed')),
+            'control: the last person on a list cannot be taken off', (await text(dock + ' .g-ed')).slice(0, 160));
+        await page.locator(dock + ' [data-act="acc-keep"]').click();
+        await page.locator(dock + ' [data-g="who"]').fill('not-an-address');
+        await page.locator(dock + ' [data-act="acc-plus"]').click();
+        const refusedEntry = await text(dock + ' .g-ed .g-say.bad');
+        await page.locator(dock + ' [data-g="who"]').fill('MIG@example.com');
+        await page.keyboard.press('Enter');
+        report(/not an e-mail address/.test(refusedEntry) && /is on the list already/.test(await text(dock + ' .g-ed .g-say.bad')),
+            'control: an entry that is no address, or is on the list already, is not taken', refusedEntry);
+        // What stands in the box when "Save the list" is pressed counts too.
+        await page.locator(dock + ' [data-g="who"]').fill('anna@example.com @example.net');
+        await page.locator(dock + ' input[name="g-scope"][value="door"]').check();
+        await page.locator(dock + ' [data-act="acc-save"]').click();
+        report(/anna@example\.com and everyone @example\.net get in from now on/.test(await asked())
+            && /the other rule behind the door .Owner. that reads the same/.test(await asked()),
+            'control: before a list changes the page says who gets in and how far the change reaches', (await asked()).slice(0, 200));
+        await confirmChange(page, '/ui/gate/account/list');
+        sent = await changesSent(page);
+        model = await overview();
+        report(sentLines(sent).join(', ') === 'PUT /access/apps/acc-notes/policies/pol-02-owner, PUT /access/apps/acc-shop/policies/pol-01-owner'
+            && JSON.stringify(sent[0].body.include) === JSON.stringify([{ email: { email: 'mig@example.com' } }, { email: { email: 'anna@example.com' } },
+                { email_domain: { domain: 'example.net' } }]),
+            'control: for a whole door, every rule that reads the same is rewritten', sentLines(sent).join(', '));
+        report(address(model, 'cf:notes.example.org').door === address(model, 'cf:files.example.org').door
+            && people(model, 'cf:shop.example.org') === 'mig@example.com+anna@example.com+example.net'
+            && /The list for notes is changed at Cloudflare\. 2 rules were changed\. ?Undo/.test(await notice()),
+            'control: the door stays whole and its list is longer', await notice());
+        report(await page.locator(dock + ' .g-ed').count() === 0 && await page.locator(dock + ' .g-steps .g-chip').count() === 3,
+            'control: the editor closes and the door shows the three entries');
+        await page.locator('#gate [data-g="notice"] [data-act="acc-undo"]').click();
+        await confirmChange(page, '/ui/gate/account/undo');
+        model = await overview();
+        report(people(model, 'cf:notes.example.org') === 'mig@example.com' && people(model, 'cf:shop.example.org') === 'mig@example.com',
+            'control: Undo takes a list change back in every rule it touched', people(model, 'cf:shop.example.org'));
+
+        // --- somebody who was stopped is let in from the list of sign-ins ---------------------------
+        await load(page, 'account');
+        await page.locator('#gate [data-act="add"][data-email="ukendt@example.net"]').first().click();
+        await page.waitForTimeout(200);
+        report(/ukendt@example\.net ?new/.test(await text(dock + ' .g-ed')) && (await changesSent(page)).length === 0
+            && /^books/i.test(await text(dock + ' h2')),
+            'control: "Let in from now on" opens the list of that address with the person on it, and sends nothing yet', await text(dock + ' .g-ed'));
+        await page.locator(dock + ' [data-act="acc-save"]').click();
+        await confirmChange(page, '/ui/gate/account/list');
+        report(people(await overview(), 'cf:books.example.org').split(' | ')[0] === 'anna@example.com+jonas@example.org+ukendt@example.net',
+            'control: saving puts the person on the list', people(await overview(), 'cf:books.example.org'));
+
+        // --- an address without an application of its own gets one ------------------------------------
+        await load(page, 'account');
+        await pick(page, 'cf:photos.example.org');
+        report(/has no Access application of its own, so picking a door makes one/.test(await text(dock + ' .g-dl')),
+            'control: an address under a rule for the whole domain says that a move makes an application for it');
+        await doorButton('Readers').click();
+        report(/DockFlare makes one at Cloudflare/.test(await asked()) && /the one for \*\.example\.org and its keys for machines\. That one keeps deciding for the other names/.test(await asked()),
+            'control: the question says that an application is made and the old one stays', (await asked()).slice(0, 200));
+        await confirmChange(page, '/ui/gate/account/door');
+        sent = await changesSent(page);
+        model = await overview();
+        report(sent.length === 1 && sent[0].method === 'POST' && sent[0].path === '/access/apps' && sent[0].body.domain === 'photos.example.org'
+            && sent[0].body.type === 'self_hosted' && sent[0].body.policies.length === 1 && sent[0].body.policies[0].decision === 'allow',
+            'control: one application is made, for that name only, with a copy of the rules', sentLines(sent).join(', '));
+        report(address(model, 'cf:photos.example.org').door === address(model, 'cf:books.example.org').door
+            && address(model, 'cf:lab.example.org').door !== address(model, 'cf:photos.example.org').door
+            && /An Access application was made for it at Cloudflare/.test(await notice()),
+            'control: only that name moves, and the page says an application was made', await notice());
+        await page.locator('#gate [data-g="notice"] [data-act="acc-undo"]').click();
+        report(/removes the Access application it made/.test(await asked()), 'control: Undo says it removes the application it made');
+        await confirmChange(page, '/ui/gate/account/undo');
+        sent = await changesSent(page);
+        model = await overview();
+        report(sent.length === 2 && sent[1].method === 'DELETE' && /^\/access\/apps\/[^/]+$/.test(sent[1].path)
+            && address(model, 'cf:photos.example.org').door === address(model, 'cf:lab.example.org').door,
+            'control: Undo removes that application again and nothing else', sentLines(sent).join(', '));
+
+        // --- an application whose rules are links to shared ones -----------------------------------------
+        await load(page, 'account');
+        await pick(page, 'cf:album.example.org');
+        const linked = await page.locator(dock + ' button[data-act="acc-door"]').evaluateAll((buttons) => buttons.map((button) => ({
+            name: button.textContent.trim(), off: button.disabled, why: button.title,
+        })));
+        const open = linked.filter((button) => !button.off);
+        report(open.length === 1 && open[0].name === 'Door for all of example.org'
+            && linked.filter((button) => button.off).every((button) => /only moves behind a door that is made of shared rules/.test(button.why)),
+            'control: an application made of shared rules is only offered doors made of shared rules', JSON.stringify(linked.map((b) => b.name + (b.off ? ' (off)' : ''))));
+        await page.locator(dock + ' [data-act="acc-edit"]').click();
+        report(await page.locator(dock + ' .g-scope').count() === 0 && !/applications use it/.test(await text(dock + ' .g-ed')),
+            'control: a shared rule that one application uses needs no warning');
+        await page.locator(dock + ' [data-act="acc-cancel"]').click();
+        await doorButton('Door for all of example.org').click();
+        await confirmChange(page, '/ui/gate/account/door');
+        sent = await changesSent(page);
+        report(sent.length === 1 && sent[0].method === 'PUT' && sent[0].path === '/access/apps/acc-album'
+            && JSON.stringify(sent[0].body.policies) === JSON.stringify(['pol-owner-only']) && sent[0].body.name === 'Album',
+            'control: such an application is pointed at the other shared rule, with all its settings sent along', sentLines(sent).join(', '));
+        await pick(page, 'cf:lab.example.org');
+        await page.locator(dock + ' [data-act="acc-edit"]').click();
+        report(/This is a shared rule\. 3 applications use it, and the change applies to all of them/.test(await text(dock + ' .g-ed')),
+            'control: the list of a shared rule says how many applications it changes', (await text(dock + ' .g-ed')).slice(-200));
+
+        // --- what cannot be changed says why ----------------------------------------------------------------
+        await load(page, 'account');
+        await page.route('**/ui/gate/overview**', async (route) => {
+            const response = await route.fetch();
+            const body = await response.json();
+            body.services.forEach((service) => {
+                if (service.id === 'cf:books.example.org') Object.assign(service.control, { mode: '', why: 'blocks' });
+                if (service.id === 'cf:status.example.org') Object.assign(service.control, { mode: '', why: 'settings', lists: false });
+            });
+            await route.fulfill({ response, json: body });
+        });
+        await page.reload({ waitUntil: 'load' });
+        await page.waitForTimeout(600);
+        await pick(page, 'cf:books.example.org');
+        report(await page.locator(dock + ' button[data-act="acc-door"]').count() === 0 && /One of its rules blocks people/.test(await text(dock + ' .g-dl'))
+            && await page.locator(dock + ' [data-act="acc-edit"]').count() === 1,
+            'control: an address with a blocking rule keeps its door, and says why', (await text(dock + ' .g-dl')).slice(-200));
+        await pick(page, 'cf:status.example.org');
+        report(await page.locator(dock + ' button[data-act="acc-door"]').count() === 0 && /has settings DockFlare does not know/.test(await text(dock + ' .g-dl')),
+            'control: an application with settings DockFlare does not know is left alone, and says why');
+        await page.unroute('**/ui/gate/overview**');
+
+        // --- changed at Cloudflare since the page drew it ---------------------------------------------------
+        await load(page, 'account');
+        await pick(page, 'cf:notes.example.org');
+        await page.route('**/ui/gate/overview**', (route) => route.abort());
+        const other = await openPage(browser, SCREENS[0]);
+        await load(other, 'account');
+        await page.unroute('**/ui/gate/overview**');
+        await page.route('**/ui/gate/overview**', (route) => route.abort());
+        await pick(other, 'cf:notes.example.org');
+        await other.locator(dock + ' button[data-act="acc-door"]', { hasText: 'Readers' }).click();
+        await confirmChange(other, '/ui/gate/account/door');
+        await other.context().close();
+        page.problems.length = 0;
+        await doorButton('Household').click();
+        await page.unroute('**/ui/gate/overview**');
+        await confirmChange(page, '/ui/gate/account/door');
+        sent = await changesSent(page);
+        report(/It has changed at Cloudflare since this page drew it, so nothing was sent/.test(await notice()) && sent.length === 1,
+            'control: a page that is out of date changes nothing', await notice());
+        await page.waitForTimeout(600);
+        report(await chosenDoor(page) === 'Readers', 'control: and then it shows what stands at Cloudflare now', await chosenDoor(page));
+        page.problems.length = 0;
+
+        // --- Cloudflare says no, or stops part of the way ------------------------------------------------------
+        await load(page, 'account');
+        await pick(page, 'cf:notes.example.org');
+        await page.request.get(base + '/__sample/read-only/1');
+        await doorButton('Readers').click();
+        await confirmChange(page, '/ui/gate/account/door');
+        report(/Cloudflare refused the change/.test(await notice()) && /Access: Apps and Policies/.test(await notice())
+            && await chosenDoor(page) === 'Owner' && await page.locator('#gate [data-act="acc-undo"]').count() === 0,
+            'control: a token that may only read is named as the reason, and nothing is changed', await notice());
+        await page.request.get(base + '/__sample/read-only/0');
+        await page.request.get(base + '/__sample/writes-left/2');
+        await doorButton('The rules for Intranet').click();
+        await confirmChange(page, '/ui/gate/account/door');
+        report(/Cloudflare stopped after 2 of 4 steps/.test(await notice()) && await page.locator('#gate [data-g="notice"] [data-act="acc-undo"]').count() === 1,
+            'control: a change that stops part of the way says how far it got and offers Undo', await notice());
+        await page.request.get(base + '/__sample/writes-left/off');
+        await page.locator('#gate [data-g="notice"] [data-act="acc-undo"]').click();
+        await confirmChange(page, '/ui/gate/account/undo');
+        model = await overview();
+        report(/Taken back/.test(await notice()) && people(model, 'cf:notes.example.org') === 'mig@example.com'
+            && address(model, 'cf:notes.example.org').door === address(model, 'cf:shop.example.org').door,
+            'control: Undo takes the part that was made back', await notice());
+        page.problems.length = 0;
+
+        // --- while a change is on its way ------------------------------------------------------------------------
+        await load(page, 'account');
+        await pick(page, 'cf:notes.example.org');
+        await page.route('**/ui/gate/account/door', async (route) => {
+            await new Promise((resolve) => setTimeout(resolve, 700));
+            await route.continue();
+        });
+        await doorButton('Readers').click();
+        await page.locator('#dockflare-confirm-ok').click();
+        await page.waitForTimeout(250);
+        const waiting = {
+            off: await page.locator(dock + ' button[data-act="acc-door"]:not([disabled])').count(),
+            edit: await page.locator(dock + ' [data-act="acc-edit"]:not([disabled])').count(),
+            says: /Sending the change to Cloudflare/.test(await text(dock + ' .g-dl')),
+        };
+        report(waiting.off === 0 && waiting.edit === 0 && waiting.says, 'control: while a change is on its way the buttons are off', JSON.stringify(waiting));
+        await page.locator('#gate [data-g="notice"]').waitFor({ timeout: 15000 });
+        await page.unroute('**/ui/gate/account/door');
+        report(await chosenDoor(page) === 'Readers' && await page.locator(dock + ' button[data-act="acc-door"]:not([disabled])').count() > 0,
+            'control: and they come back when it is done');
+        report(page.problems.length === 0, 'control: no errors on the page', page.problems.slice(0, 3).join('; '));
+    } catch (error) {
+        report(false, 'control', error.message.split('\n')[0]);
+    }
+    await page.request.get(base + '/__sample/read-only/0').catch(() => null);
+    await page.request.get(base + '/__sample/writes-left/off').catch(() => null);
+    await page.context().close();
+
+    // The keyboard alone, and a phone.
+    const keys = await openPage(browser, SCREENS[0]);
+    try {
+        await load(keys, 'account');
+        await pick(keys, 'cf:notes.example.org');
+        await keys.locator(dock + ' [data-act="acc-edit"]').focus();
+        await keys.keyboard.press('Enter');
+        await keys.keyboard.type('anna@example.com');
+        await keys.keyboard.press('Enter');
+        const typed = await keys.evaluate(() => ({
+            chips: Array.from(document.querySelectorAll('#gate .g-ed .g-pc'), (chip) => chip.textContent.trim()).join(' / '),
+            focus: document.activeElement.getAttribute('data-g'),
+            box: document.activeElement.value,
+        }));
+        report(/anna@example\.com/.test(typed.chips) && typed.focus === 'who' && typed.box === '',
+            'control, keyboard: Enter opens a list and adds what was typed, and the cursor stays in the box', JSON.stringify(typed));
+        let reached = false;
+        for (let step = 0; step < 12 && !reached; step += 1) {
+            await keys.keyboard.press('Tab');
+            reached = await keys.evaluate(() => document.activeElement.getAttribute('data-act') === 'acc-save');
+        }
+        await keys.keyboard.press('Enter');
+        await keys.waitForTimeout(200);
+        report(reached && /anna@example\.com gets in from now on/.test(await keys.evaluate(() => (document.querySelector('dialog[open]') || { textContent: '' }).textContent)),
+            'control, keyboard: Tab reaches "Save the list", and Enter asks before anything is sent');
+        report((await changesSent(keys)).length === 0, 'control, keyboard: nothing is sent before the answer');
+        report(keys.problems.length === 0, 'control, keyboard: no errors on the page', keys.problems.slice(0, 3).join('; '));
+    } catch (error) {
+        report(false, 'control, keyboard', error.message.split('\n')[0]);
+    }
+    await keys.context().close();
+
+    const phone = await openPage(browser, SCREENS[1]);
+    try {
+        await load(phone, 'account');
+        await pick(phone, 'cf:shop.example.org');
+        report(await fits(phone) === '', 'control, phone: the doors of an address fit the screen', await fits(phone));
+        await phone.locator(dock + ' [data-act="acc-edit"]').click();
+        await phone.locator(dock + ' [data-g="who"]').fill('someone-with-a-rather-long-name@a-long-subdomain.example.org');
+        await phone.keyboard.press('Enter');
+        await phone.waitForTimeout(200);
+        report(await fits(phone) === '', 'control, phone: an open list fits the screen', await fits(phone));
+        const small = await phone.evaluate(() => Array.from(document.querySelectorAll('#gate .g-ed button, #gate .g-ed input[type="text"], #gate [data-act="acc-door"], #gate .g-edit'))
+            .map((control) => {
+                const box = control.getBoundingClientRect();
+                const around = getComputedStyle(control, '::after');
+                const grow = around.content !== 'none' && around.position === 'absolute' ? -2 * parseFloat(around.top || '0') : 0;
+                return { what: control.getAttribute('data-act') || control.getAttribute('data-g'), height: Math.round(box.height + (grow > 0 ? grow : 0)) };
+            }).filter((control) => control.height < 40));
+        report(small.length === 0, 'control, phone: every button of the editor is big enough for a finger', JSON.stringify(small));
+        report(phone.problems.length === 0, 'control, phone: no errors on the page', phone.problems.slice(0, 3).join('; '));
+    } catch (error) {
+        report(false, 'control, phone', error.message.split('\n')[0]);
+    }
+    await phone.context().close();
+}
+
+// What an independent review of these changes found, as far as it shows on the page.
+async function checkCareful(browser) {
+    const page = await openPage(browser, SCREENS[0]);
+    const dock = '#gate [data-g="dock"]';
+    const text = (selector) => page.evaluate((sel) => {
+        const el = document.querySelector(sel);
+        return el ? el.textContent.replace(/\s+/g, ' ').trim() : '';
+    }, selector);
+    const notice = () => text('#gate [data-g="notice"]');
+    const asked = () => text('dialog[open]');
+    const doorButton = (name) => page.locator(dock + ' button[data-act="acc-door"]', { hasText: name });
+    const posts = [];
+    page.on('request', (request) => {
+        if (request.method() === 'POST' && request.url().includes('/ui/gate/account/')) posts.push(request.url().split('/ui/gate/account/')[1]);
+    });
+    // Change what the page is told, to see how it draws things the sample account does not hold.
+    const patched = async (change) => {
+        await page.unroute('**/ui/gate/overview**').catch(() => null);
+        await page.route('**/ui/gate/overview**', async (route) => {
+            const response = await route.fetch();
+            const body = await response.json();
+            change(body);
+            await route.fulfill({ response, json: body });
+        });
+        await page.reload({ waitUntil: 'load' });
+        await page.waitForTimeout(700);
+    };
+    try {
+        // --- a question that was closed with Escape is not sent with the next one ---------------------
+        await load(page, 'account');
+        await pick(page, 'cf:notes.example.org');
+        await doorButton('Readers').click();
+        report(/notes\.example\.org uses the door .Readers./.test(await asked()), 'careful: the question about a move opens');
+        await page.keyboard.press('Escape');
+        await page.waitForTimeout(250);
+        report(await page.locator('dialog[open]').count() === 0 && posts.length === 0, 'careful: Escape closes the question and sends nothing',
+            posts.join(', '));
+        await page.locator(dock + ' [data-act="acc-edit"]').click();
+        await page.locator(dock + ' [data-g="who"]').fill('kim@example.org');
+        await page.locator(dock + ' [data-act="acc-save"]').click();
+        report(/kim@example\.org gets in from now on/.test(await asked()), 'careful: the next question is about the list', (await asked()).slice(0, 120));
+        await confirmChange(page, '/ui/gate/account/list');
+        await page.waitForTimeout(400);
+        let sent = await changesSent(page);
+        report(posts.join(',') === 'list' && sent.length === 1 && /\/policies\//.test(sent[0].path),
+            'careful: saying yes to it sends the list and not the move that was closed before', posts.join(', ') + ' | ' + sentLines(sent).join(', '));
+        // The same with the other way to close a dialog without an answer.
+        posts.length = 0;
+        await load(page, 'account');
+        await pick(page, 'cf:notes.example.org');
+        await doorButton('Readers').click();
+        await page.evaluate(() => document.querySelector('dialog[open]').close());
+        await page.waitForTimeout(250);
+        await doorButton('Household').click();
+        report(/uses the door .Household./.test(await asked()), 'careful: a second question shows its own text', (await asked()).slice(0, 90));
+        await confirmChange(page, '/ui/gate/account/door');
+        report(posts.length === 1 && await chosenDoor(page) === 'Household', 'careful: and only that one is sent', posts.join(', '));
+        page.problems.length = 0;
+
+        // --- a list change that stops part of the way keeps saying so --------------------------------
+        posts.length = 0;
+        await load(page, 'account');
+        await pick(page, 'cf:notes.example.org');
+        await page.locator(dock + ' [data-act="acc-edit"]').click();
+        await page.locator(dock + ' [data-g="who"]').fill('kim@example.org');
+        await page.locator(dock + ' input[name="g-scope"][value="door"]').check();
+        await page.request.get(base + '/__sample/writes-left/1');
+        await page.locator(dock + ' [data-act="acc-save"]').click();
+        await confirmChange(page, '/ui/gate/account/list');
+        await page.waitForTimeout(900);
+        report(/Cloudflare stopped after 1 of 2 steps/.test(await notice()) && !/nothing was sent/.test(await notice())
+            && await page.locator('#gate [data-g="notice"] [data-act="acc-undo"]').count() === 1 && await page.locator(dock + ' .g-ed').count() === 0,
+            'careful: a list change that stopped part of the way says so, closes the list and offers Undo', await notice());
+        await page.request.get(base + '/__sample/writes-left/off');
+        await page.locator('#gate [data-g="notice"] [data-act="acc-undo"]').click();
+        await confirmChange(page, '/ui/gate/account/undo');
+        report(/Taken back/.test(await notice()), 'careful: and Undo takes that part back', await notice());
+        page.problems.length = 0;
+
+        // --- an answer that is not the gate's own is not read as "sign in again" ----------------------
+        await load(page, 'account');
+        await pick(page, 'cf:notes.example.org');
+        await page.locator(dock + ' [data-act="acc-edit"]').click();
+        await page.locator(dock + ' [data-g="who"]').fill('kim@example.org');
+        await page.route('**/ui/gate/account/list', (route) => route.fulfill({ status: 500, contentType: 'text/html', body: '<h1>Internal Server Error</h1>' }));
+        await page.locator(dock + ' [data-act="acc-save"]').click();
+        await confirmChange(page, '/ui/gate/account/list');
+        await page.unroute('**/ui/gate/account/list');
+        await page.waitForTimeout(500);
+        report(/a fault of its own, so it is not known whether the change was made/.test(await notice()) && await page.locator(dock + ' .g-ed').count() === 0,
+            'careful: when DockFlare itself fails, the page says that it does not know how far the change got', await notice());
+        page.problems.length = 0;
+
+        // --- a name under a wildcard: what the new application takes over ------------------------------
+        await load(page, 'account');
+        await pick(page, 'cf:photos.example.org');
+        await doorButton('Readers').click();
+        report(/DockFlare makes one at Cloudflare/.test(await asked()) && /It gets the settings of the one for \*\.example\.org and its keys for machines/.test(await asked()),
+            'careful: before an application is made, the page says what it takes over from the wildcard one', (await asked()).slice(0, 260));
+        await page.locator('#dockflare-confirm-cancel').click();
+
+        // --- what the sample account does not hold: told to the page by hand --------------------------
+        await load(page, 'account');
+        await patched((body) => {
+            body.services.forEach((service) => {
+                if (service.id === 'cf:notes.example.org') service.rules[0].twins_out = 2;
+                if (service.id === 'cf:album.example.org') Object.assign(service.rules[0], { kept: 'Family', people: false });
+                if (service.id === 'cf:photos.example.org') Object.assign(service.control, { mode: '', why: 'over_settings' });
+            });
+        });
+        await pick(page, 'cf:notes.example.org');
+        await page.locator(dock + ' [data-act="acc-edit"]').click();
+        report(/A shared rule is among them\. 2 applications that do not stand behind this door use it too/.test(await text(dock + ' .g-scope')),
+            'careful: the whole door says where a shared rule behind it reaches further', (await text(dock + ' .g-scope')).slice(-170));
+        await page.locator(dock + ' [data-g="who"]').fill('kim@example.org');
+        await page.locator(dock + ' input[name="g-scope"][value="door"]').check();
+        await page.locator(dock + ' [data-act="acc-save"]').click();
+        report(/2 applications that do not stand behind this door use it too/.test(await asked()), 'careful: and the question says it once more',
+            (await asked()).slice(0, 300));
+        await page.locator('#dockflare-confirm-cancel').click();
+        await pick(page, 'cf:album.example.org');
+        report(/DockFlare keeps this rule for its own Access Group .Family./.test(await text(dock + ' .g-rules'))
+            && await page.locator(dock + ' [data-act="acc-edit"]').count() === 0,
+            'careful: a rule DockFlare keeps for its own Access Group says where it is changed', (await text(dock + ' .g-rules')).slice(-170));
+        await pick(page, 'cf:photos.example.org');
+        report(await page.locator(dock + ' button[data-act="acc-door"]').count() === 0
+            && /The Access application for \*\.example\.org decides for it, and that one has settings DockFlare does not know/.test(await text(dock + ' .g-dl')),
+            'careful: no application is made after a wildcard one with settings DockFlare does not know', (await text(dock + ' .g-dl')).slice(-220));
+        await page.unroute('**/ui/gate/overview**');
+
+        // --- a change that can no longer be taken back, and one nobody could check -------------------
+        await load(page, 'account');
+        await pick(page, 'cf:notes.example.org');
+        await doorButton('Readers').click();
+        await confirmChange(page, '/ui/gate/account/door');
+        await patched((body) => { if (body.account && body.account.change) body.account.change.stale = true; });
+        await pick(page, 'cf:notes.example.org');
+        report(/It has been changed at Cloudflare since, so it can no longer be taken back from here/.test(await text(dock + ' .g-chg'))
+            && await page.locator('#gate [data-act="acc-undo"]').count() === 0,
+            'careful: a change that was changed again at Cloudflare is shown without Undo', await text(dock + ' .g-chg'));
+        await patched((body) => { if (body.account && body.account.change) body.account.change.unchecked = true; });
+        await pick(page, 'cf:notes.example.org');
+        await page.locator(dock + ' [data-act="acc-undo"]').first().click();
+        report(/DockFlare could not read Cloudflare after this change/.test(await asked()),
+            'careful: where nothing tells whether it changed since, Undo says so before it puts the old back', (await asked()).slice(0, 260));
+        await page.locator('#dockflare-confirm-cancel').click();
+        await page.unroute('**/ui/gate/overview**');
+        report(page.problems.length === 0, 'careful: no errors on the page', page.problems.slice(0, 3).join('; '));
+    } catch (error) {
+        report(false, 'careful', error.message.split('\n')[0]);
+    }
+    await page.request.get(base + '/__sample/writes-left/off').catch(() => null);
+    await page.context().close();
 }
 
 async function checkKeyboard(browser) {
@@ -614,6 +1115,8 @@ async function checkSetup(browser) {
         await checkDoorSwitch(browser);
         await checkDevices(browser);
         await checkAccount(browser);
+        await checkControl(browser);
+        await checkCareful(browser);
         await checkKeyboard(browser);
         await checkSignIn(browser);
         await checkSignInMotion(browser);

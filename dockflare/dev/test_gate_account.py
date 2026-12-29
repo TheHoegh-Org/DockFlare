@@ -267,6 +267,7 @@ class AddressesTest(AccountCase):
         states = {key[3:]: service["state"] for key, service in services.items() if key.startswith("cf:")}
         self.assertEqual(states, {
             "photos.example.org": "ok", "notes.example.org": "ok", "books.example.org": "ok",
+            "album.example.org": "ok",
             "books.example.org/hooks/\u2026/incoming": "ok", "backup.example.org": "ok", "files.example.org": "ok",
             "intranet.example.org": "down", "lab.example.org": "gone", "example.org": "no_rule",
             "status.example.org": "worker", "shop.example.org": "origin",
@@ -320,7 +321,7 @@ class AddressesTest(AccountCase):
     def test_every_tunnel_is_listed_with_what_it_carries(self):
         tunnels = {tunnel["name"]: tunnel for tunnel in self.overview()["account"]["tunnels"]}
         self.assertEqual(sorted(tunnels), ["dockflare-tunnel", "home-connector", "nas-tunnel", "office-tunnel", "spare-tunnel"])
-        self.assertEqual((tunnels["nas-tunnel"]["state"], tunnels["nas-tunnel"]["addresses"]), ("healthy", 6))
+        self.assertEqual((tunnels["nas-tunnel"]["state"], tunnels["nas-tunnel"]["addresses"]), ("healthy", 7))
         self.assertEqual((tunnels["home-connector"]["kind"], tunnels["home-connector"]["routes"]), ("warp_connector", 1))
         # A WARP Connector reports no cloudflared version.
         self.assertEqual(tunnels["home-connector"]["versions"], [])
@@ -347,8 +348,7 @@ class DoorsTest(AccountCase):
         door = doors[services["cf:photos.example.org"]["door"]]
         self.assertEqual((door["kind"], door["source"], door["name"], door["apps"], door["editable"]),
                          ("auth", "cloudflare", "Owner only", ["Everything on example.org"], False))
-        self.assertEqual(sorted(door["services"]), ["cf:files.example.org", "cf:lab.example.org", "cf:notes.example.org",
-                                                    "cf:photos.example.org", "cf:shop.example.org"])
+        self.assertEqual(sorted(door["services"]), ["cf:lab.example.org", "cf:photos.example.org"])
         self.assertEqual(door["checks"]["list"], {"emails": ["mig@example.com"], "domains": [], "everyone": False})
         self.assertEqual(services["cf:photos.example.org"]["app"],
                          {"name": "Everything on example.org", "wildcard": True, "address": "*.example.org"})
@@ -387,9 +387,11 @@ class DoorsTest(AccountCase):
         services = self.by_id()
         self.assertEqual(services["cf:books.example.org"]["rules"], [
             {"name": "Readers", "decision": "allow", "shared": False, "require": [], "exclude": [],
-             "include": [{"t": "email", "v": "anna@example.com"}, {"t": "email", "v": "jonas@example.org"}]},
+             "include": [{"t": "email", "v": "anna@example.com"}, {"t": "email", "v": "jonas@example.org"}],
+             "i": 0, "people": True, "kept": "", "used": 0, "twins": 0, "twins_out": 0},
             {"name": "Import script", "decision": "non_identity", "shared": False, "require": [], "exclude": [],
-             "include": [{"t": "token", "v": "old-script"}]},
+             "include": [{"t": "token", "v": "old-script"}], "i": 1, "people": False, "kept": "", "used": 0,
+             "twins": 0, "twins_out": 0},
         ])
         intranet = services["cf:intranet.example.org"]["rules"]
         self.assertEqual([rule["name"] for rule in intranet],

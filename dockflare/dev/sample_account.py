@@ -97,7 +97,8 @@ def build(now, zone, idp_google, idp_pin, device_check, split_exclude):
 
     zone is the id of example.org. Returns a dict: tunnels, deleted, connectors,
     configs (by tunnel id), dns and worker_routes (by zone id), worker_domains,
-    apps and routes (by id), tokens, idps, profiles and sign_ins.
+    apps, policies (the reusable rules) and routes (by id), tokens, idps,
+    profiles and sign_ins.
     """
     def cname(number, name, tunnel_id):
         return {"id": "dns-acc-%03d" % number, "type": "CNAME", "name": name,
@@ -106,23 +107,54 @@ def build(now, zone, idp_google, idp_pin, device_check, split_exclude):
     def address(number, name, to, proxied):
         return {"id": "dns-acc-%03d" % number, "type": "A", "name": name, "content": to, "proxied": proxied, "ttl": 1}
 
-    def app(app_id, name, domain, policies, kind="self_hosted", session="24h", idps=()):
-        return {"id": app_id, "type": kind, "name": name, "domain": domain,
-                "self_hosted_domains": [domain] if domain else [], "session_duration": session,
-                "allowed_idps": list(idps), "policies": policies}
+    def app(app_id, name, domains, policies, kind="self_hosted", session="24h", idps=(), **settings):
+        """One Access application, with the settings Cloudflare lists for every one of them."""
+        domains = [domains] if isinstance(domains, str) else list(domains)
+        domains = [domain for domain in domains if domain]
+        row = {"id": app_id, "type": kind, "name": name, "domain": domains[0] if domains else "",
+               "self_hosted_domains": domains,
+               "destinations": [{"type": "public", "uri": domain} for domain in domains],
+               "session_duration": session, "allowed_idps": list(idps), "auto_redirect_to_identity": False,
+               "app_launcher_visible": True, "enable_binding_cookie": False, "http_only_cookie_attribute": True,
+               "options_preflight_bypass": False, "tags": [], "policies": policies}
+        row.update(settings)
+        for place, rule in enumerate(policies, 1):
+            if isinstance(rule, dict):
+                rule["precedence"] = place
+        return row
 
-    def policy(name, decision, include, require=(), exclude=(), reusable=False):
-        return {"id": "pol-" + name.lower().replace(" ", "-"), "name": name, "decision": decision,
-                "include": list(include), "require": list(require), "exclude": list(exclude), "reusable": reusable}
+    made = []
+
+    def policy(name, decision, include, require=(), exclude=()):
+        """A rule of one application's own."""
+        made.append(name)
+        return {"id": "pol-%02d-%s" % (len(made), name.lower().replace(" ", "-")), "name": name, "decision": decision,
+                "include": list(include), "require": list(require), "exclude": list(exclude)}
 
     def email(value):
         return {"email": {"email": value}}
 
     hook = "books.example.org/hooks/%s/incoming" % HOOK_KEY
+    # Rules that are kept once and can be used by several applications.
+    reusable = {
+        "pol-owner-only": {"id": "pol-owner-only", "name": "Owner only", "decision": "allow",
+                           "include": [email("mig@example.com")], "require": [], "exclude": [],
+                           "session_duration": "24h"},
+        "pol-household": {"id": "pol-household", "name": "Household", "decision": "allow",
+                          "include": [email("mig@example.com"), email("anna@example.com")], "require": [],
+                          "exclude": []},
+    }
     apps = [
         # No address of its own: this one decides for every name on example.org without an application.
-        app("acc-wild", "Everything on example.org", "*.example.org",
-            [policy("Owner only", "allow", [email("mig@example.com")], reusable=True)]),
+        app("acc-wild", "Everything on example.org", "*.example.org", ["pol-owner-only"]),
+        # Two applications that ask the same in rules of their own: one door. The first has two addresses.
+        app("acc-shop", "Shop and files", ["shop.example.org", "files.example.org"],
+            [policy("Owner", "allow", [email("mig@example.com")])], idps=[idp_google],
+            custom_deny_url="https://example.org/no-entry", tags=["home"]),
+        app("acc-notes", "Notes", "notes.example.org",
+            [policy("Owner", "allow", [email("mig@example.com")])], idps=[idp_google]),
+        # An application whose only rule is a link to a shared one.
+        app("acc-album", "Album", "album.example.org", ["pol-household"]),
         app("acc-books", "Books", "books.example.org", [
             policy("Readers", "allow", [email("anna@example.com"), email("jonas@example.org")]),
             policy("Import script", "non_identity", [{"service_token": {"token_id": TOKEN_OLD["id"]}}]),
@@ -149,7 +181,7 @@ def build(now, zone, idp_google, idp_pin, device_check, split_exclude):
         app("acc-mail", "Webmail", "mail.example.org",
             [policy("Staff", "allow", [{"email_domain": {"domain": "example.com"}}])]),
         # Made for a name that is gone.
-        app("acc-ghost", "Old wiki", "retired.example.org", [policy("Owner", "allow", [email("mig@example.com")])]),
+        app("acc-ghost", "Old wiki", "retired.example.org", ["pol-owner-only"]),
         # Who may enrol a device in the team.
         app("acc-warp", "Warp Login App", "", [policy("Staff", "allow", [{"email_domain": {"domain": "example.com"}}])],
             kind="warp"),
@@ -184,6 +216,7 @@ def build(now, zone, idp_google, idp_pin, device_check, split_exclude):
                 {"hostname": "photos.example.org", "service": "http://photos:2342", "originRequest": {}},
                 {"hostname": "notes.example.org", "service": "http://notes:8080", "originRequest": {}},
                 {"hostname": "books.example.org", "service": "http://books:8083", "originRequest": {}},
+                {"hostname": "album.example.org", "service": "http://album:8088", "originRequest": {}},
                 {"hostname": "backup.example.org", "service": "https://backup:8443",
                  "originRequest": {"access": {"required": True, "teamName": "sample", "audTag": ["sample"]}}},
                 # Only one folder of this name leads anywhere.
@@ -217,12 +250,14 @@ def build(now, zone, idp_google, idp_pin, device_check, split_exclude):
             # Not through Cloudflare at all.
             address(11, "mail.example.org", "198.51.100.25", False),
             address(12, "vpn.example.org", "198.51.100.30", False),
+            cname(15, "album.example.org", NAS),
             {"id": "dns-acc-013", "type": "TXT", "name": "_dmarc.example.org", "content": "v=DMARC1; p=none", "ttl": 1},
             {"id": "dns-acc-014", "type": "MX", "name": "example.org", "content": "mail.example.org", "priority": 10, "ttl": 1},
         ]},
         "worker_routes": {zone: [{"id": "wr-0001", "pattern": "status.example.org/*", "script": "status-page"}]},
         "worker_domains": [],
         "apps": {item["id"]: item for item in apps},
+        "policies": reusable,
         "tokens": [
             dict(TOKEN_BACKUP, expires_at=_iso(now + datetime.timedelta(days=200)),
                  last_seen_at=_iso(now - datetime.timedelta(minutes=47)), created_at="2026-01-01T00:00:00Z",

@@ -25,10 +25,13 @@ The interface is the real one; what it shows comes from sample.py. Nothing
 is sent to Docker or Cloudflare, so every button can be tried. It listens on
 this machine only and, except in the "login" scenario, asks for no sign-in.
 
-While it runs, three addresses help with trying things out:
+While it runs, these addresses help with trying things out:
     /__sample/load/<scenario>    switch scenario without a restart
     /__sample/requests           what Cloudflare would have been asked so far
+    /__sample/changes            the changes it would have been asked for, each with what was sent
     /__sample/fail-writes/1      make every change at Cloudflare fail (0 to stop)
+    /__sample/read-only/1        let Cloudflare refuse every change, like a token that may only read (0 to stop)
+    /__sample/writes-left/2      let Cloudflare take two more changes and fail the ones after (off to stop)
 """
 import argparse
 import os
@@ -61,9 +64,18 @@ def add_sample_routes(world):
         if action == "requests":
             return jsonify([{"method": method, "url": url, "params": params}
                             for method, url, params in world.cloudflare.seen[-200:]])
+        if action == "changes":
+            return jsonify([{"method": method, "path": path, "body": body}
+                            for method, path, body in world.cloudflare.sent[-200:]])
         if action == "fail-writes" and value in ("0", "1"):
             world.cloudflare.fail_writes = value == "1"
             return jsonify({"fail_writes": world.cloudflare.fail_writes})
+        if action == "read-only" and value in ("0", "1"):
+            world.cloudflare.read_only = value == "1"
+            return jsonify({"read_only": world.cloudflare.read_only})
+        if action == "writes-left" and (value == "off" or value.isdigit()):
+            world.cloudflare.writes_left = None if value == "off" else int(value)
+            return jsonify({"writes_left": world.cloudflare.writes_left})
         return jsonify({"error": "unknown sample address", "scenarios": sorted(sample.SCENARIOS)}), 404
 
     world.app.before_request_funcs.setdefault(None, []).insert(0, sample_routes)

@@ -101,6 +101,9 @@ class Cloudflare:
     It keeps the things the gate view changes: Access applications, reusable
     Access policies, device checks and the routes of privately shared
     containers, so a change can be read back the way it can at Cloudflare.
+    An application's rules are kept the way they were sent: the id of a
+    reusable rule, or a rule of the application's own. They are listed the way
+    Cloudflare lists them: every rule in full, with its place in the order.
     It also holds what the gate reads of the whole account: tunnels and their
     public hostnames, DNS records, Worker routes, service tokens and device
     profiles. Everything else gets a fixed answer.
@@ -108,7 +111,12 @@ class Cloudflare:
 
     def __init__(self):
         self.seen = []            # (method, url, params) of every request
+        self.sent = []            # (method, path below the account, body) of every change, as it was asked
         self.fail_writes = False  # answer every change with an error
+        self.read_only = False    # the token may read, but every change is refused
+        self.writes_left = None   # when a number: that many changes are taken, the ones after get an error
+        self.answers_lost = 0     # that many changes are carried out, but the answer to each never arrives
+        self.rule_page = None     # when a number: the most rules one answer about an application's rules holds
         self.log_refused = False  # the token may not read the sign-in log
         self.sign_ins = []        # rows of the sign-in log, newest first
         self.log_page = 1000      # the most rows one answer from the sign-in log holds
@@ -143,20 +151,39 @@ class Cloudflare:
 
     def answer(self, method, url, params=None, body=None):
         """Return (HTTP status, JSON body) for one request."""
+        status, answer = self._answer(method, url, params, body)
+        if method != "GET" and status < 400 and self.answers_lost > 0:
+            # Carried out, but whoever asked never hears of it: the way a timeout looks from the outside.
+            self.answers_lost -= 1
+            return 504, _failure(1000, "the answer was lost on the way")
+        return status, answer
+
+    def _answer(self, method, url, params=None, body=None):
         params = params or {}
         self.seen.append((method, url, dict(params)))
+        if method != "GET":
+            self.sent.append((method, url.split("/accounts/" + ACCOUNT, 1)[-1], copy.deepcopy(body)))
         if "api.cloudflare.com" not in url:
             return 404, {"message": "The sample world is offline."}
         path = url.split("/client/v4", 1)[-1].split("?", 1)[0].rstrip("/")
 
         if method != "GET" and self.fail_writes:
             return 500, _failure(1000, "simulated failure")
+        if method != "GET" and self.read_only:
+            return 403, _failure(10000, "Authentication error")
+        if method != "GET" and self.writes_left is not None:
+            if self.writes_left <= 0:
+                return 500, _failure(1000, "simulated failure")
+            self.writes_left -= 1
         if method == "GET" and self._refused(path):
             return 403, _failure(10000, "Authentication error")
-        for name, kept in (("apps", self.apps), ("policies", self.policies)):
+        for name in ("apps", "policies"):
             collection = "/accounts/%s/access/%s" % (ACCOUNT, name)
             if path == collection or path.startswith(collection + "/"):
-                return self._kept(kept, method, path[len(collection) + 1:], params, body)
+                rest = path[len(collection) + 1:]
+                if name == "apps":
+                    return self._access_apps(method, rest, params, body)
+                return self._access_policies(method, rest, params, body)
         account = "/accounts/" + ACCOUNT
         if path.startswith(account + "/"):
             answer = self._zero_trust(method, path[len(account):], params, body)
@@ -273,6 +300,210 @@ class Cloudflare:
                 return 400, _failure(1004, "This hostname is not accepted.")
             return self._route(self.name_routes, "hostname", method, path[len(names) + 1:], params, body)
         return None
+
+    # --- Access applications and their rules ----------------------------------
+
+    # What Cloudflare sets itself. Sent back in a change, these are refused here,
+    # so that a change never passes the tests by echoing an answer unread.
+    _APP_READ_ONLY = ("id", "uid", "aud", "created_at", "updated_at")
+    _RULE_READ_ONLY = ("id", "uid", "created_at", "updated_at", "reusable", "app_count", "app_id")
+    _STAMP = "2026-01-01T00:00:00Z"
+
+    @staticmethod
+    def _is_link(entry):
+        """True for the id of a reusable rule, bare or with its place in the order."""
+        return isinstance(entry, str) or (isinstance(entry, dict) and "decision" not in entry)
+
+    def _rule_view(self, entry, place):
+        """One rule of an application the way Cloudflare lists it, or None when it is gone."""
+        if self._is_link(entry):
+            rule_id = entry if isinstance(entry, str) else entry.get("id")
+            kept = self.policies.get(rule_id)
+            if kept is None:
+                return None
+            return dict(kept, id=rule_id, uid=rule_id, reusable=True, precedence=place,
+                        created_at=self._STAMP, updated_at=self._STAMP)
+        return dict(entry, uid=entry["id"], reusable=False, precedence=entry.get("precedence") or place,
+                    created_at=self._STAMP, updated_at=self._STAMP)
+
+    def _app_view(self, app):
+        view = dict(app, uid=app["id"], aud="aud-" + app["id"], created_at=self._STAMP, updated_at=self._STAMP)
+        rules = [self._rule_view(entry, place) for place, entry in enumerate(app.get("policies") or [], 1)]
+        view["policies"] = [rule for rule in rules if rule is not None]
+        return view
+
+    def _rule_problem(self, body, own):
+        """Why a rule would not be taken, or None."""
+        if not isinstance(body, dict):
+            return "a rule has to be an object"
+        for key in self._RULE_READ_ONLY:
+            if key in body:
+                return "the field %s cannot be set" % key
+        if not own and "precedence" in body:
+            return "a reusable rule has no place in an order"
+        if not body.get("name") or not body.get("decision") or not isinstance(body.get("include"), list):
+            return "a rule needs name, decision and include"
+        if not body["include"]:
+            return "a rule has to include someone"
+        return None
+
+    def _taken_rules(self, entries):
+        """The rules of an application as they are kept, or the reason they are refused."""
+        if not isinstance(entries, list):
+            return None, "policies has to be a list"
+        links = [entry for entry in entries if self._is_link(entry)]
+        if links and len(links) != len(entries):
+            return None, "reusable and inline policies are mutually exclusive"
+        kept = []
+        for place, entry in enumerate(entries, 1):
+            if self._is_link(entry):
+                rule_id = entry if isinstance(entry, str) else entry.get("id")
+                if rule_id not in self.policies:
+                    return None, "unknown policy %s" % rule_id
+                kept.append(rule_id)
+                continue
+            problem = self._rule_problem(entry, True)
+            if problem:
+                return None, problem
+            # Rules that are sent with the application stand in the order they were sent.
+            kept.append(dict(entry, id="pol-%08x" % random.getrandbits(32), precedence=place))
+        return kept, None
+
+    def _access_apps(self, method, rest, params, body):
+        """Access applications: /apps, /apps/<id>, /apps/<id>/policies and /apps/<id>/policies/<rule>."""
+        app_id, _, below = rest.partition("/")
+        if not app_id:
+            if method == "POST":
+                return self._write_app(None, body)
+            found = [self._app_view(app) for app in self.apps.values()
+                     if not params.get("domain") or app.get("domain") == params["domain"]]
+            return 200, _success(found, result_info=_one_page(len(found)))
+        app = self.apps.get(app_id)
+        if app is None:
+            return 404, _failure(12130, "not found")
+        if below == "policies" and method == "GET" and self.rule_page:
+            # The list of its rules, a page at a time.
+            _status, whole = self._app_rules(app, "GET", "", None)
+            rules, size = whole["result"], self.rule_page
+            page = max(int(params.get("page") or 1), 1)
+            info = {"page": page, "per_page": size, "count": len(rules[(page - 1) * size:page * size]),
+                    "total_count": len(rules), "total_pages": max(-(-len(rules) // size), 1)}
+            return 200, _success(rules[(page - 1) * size:page * size], result_info=info)
+        if below:
+            return self._app_rules(app, method, below[len("policies") + 1:] if below.startswith("policies") else None, body)
+        if method == "PUT":
+            return self._write_app(app_id, body)
+        if method == "DELETE":
+            del self.apps[app_id]
+            return 202, _success({"id": app_id})
+        return 200, _success(self._app_view(app))
+
+    def _write_app(self, app_id, body):
+        body = dict(body or {})
+        for key in self._APP_READ_ONLY:
+            if key in body:
+                return 400, _failure(12130, "the field %s cannot be set" % key)
+        if "policies" in body:
+            body["policies"], problem = self._taken_rules(body["policies"])
+            if problem:
+                return 400, _failure(12130, problem)
+        elif app_id:
+            # Not sent: the rules stay as they are.
+            body["policies"] = list(self.apps[app_id].get("policies") or [])
+        made = app_id is None
+        app_id = app_id or "fake-%08x" % random.getrandbits(32)
+        self.apps[app_id] = dict(body, id=app_id)
+        return (201 if made else 200), _success(self._app_view(self.apps[app_id]))
+
+    @staticmethod
+    def _places(entries, but=None):
+        """The places in the order that the rules of an application hold, except the rule named."""
+        return {entry.get("precedence") or place for place, entry in enumerate(entries, 1)
+                if isinstance(entry, dict) and entry.get("id") != but}
+
+    def _app_rules(self, app, method, rule_id, body):
+        """The rules of one application's own. They are listed in the order of their precedence."""
+        if rule_id is None:
+            return 404, _failure(12130, "not found")
+        entries = app.setdefault("policies", [])
+
+        def keep(entry):
+            """Put a rule in its place; returns the answer."""
+            for place, other in enumerate(entries, 1):
+                if isinstance(other, dict):
+                    other.setdefault("precedence", place)
+            rest = [other for other in entries if not (isinstance(other, dict) and other.get("id") == entry["id"])]
+            entries[:] = sorted(rest + [entry], key=lambda item: item.get("precedence") if isinstance(item, dict) else 0)
+            return self._rule_view(entry, entries.index(entry) + 1)
+
+        if not rule_id:
+            if method == "POST":
+                problem = self._rule_problem(body, True)
+                if problem:
+                    return 400, _failure(12130, problem)
+                if any(self._is_link(entry) for entry in entries):
+                    return 400, _failure(12130, "reusable and inline policies are mutually exclusive")
+                taken = self._places(entries)
+                place = body.get("precedence") or max(taken or {0}) + 1
+                if place in taken:
+                    return 400, _failure(12130, "precedence %s is in use" % place)
+                return 201, _success(keep(dict(body, id="pol-%08x" % random.getrandbits(32), precedence=place)))
+            rules = [self._rule_view(entry, place) for place, entry in enumerate(entries, 1)]
+            return 200, _success([rule for rule in rules if rule is not None])
+        for place, entry in enumerate(entries, 1):
+            if (entry if isinstance(entry, str) else entry.get("id")) != rule_id:
+                continue
+            if method == "DELETE":
+                entries.pop(place - 1)
+                return 200, _success({"id": rule_id})
+            if method == "PUT":
+                if self._is_link(entry):
+                    return 400, _failure(12130, "a reusable policy is changed through /access/policies")
+                problem = self._rule_problem(body, True)
+                if problem:
+                    return 400, _failure(12130, problem)
+                wanted = body.get("precedence") or entry.get("precedence") or place
+                if wanted in self._places(entries, but=rule_id):
+                    return 400, _failure(12130, "precedence %s is in use" % wanted)
+                return 200, _success(keep(dict(body, id=rule_id, precedence=wanted)))
+            return 200, _success(self._rule_view(entry, place))
+        return 404, _failure(12130, "not found")
+
+    def _access_policies(self, method, rule_id, params, body):
+        """Reusable rules. A rule of an application's own can be read here too, but not changed."""
+        def view(rule):
+            used = sum(1 for app in self.apps.values() for entry in app.get("policies") or []
+                       if self._is_link(entry) and (entry if isinstance(entry, str) else entry.get("id")) == rule["id"])
+            return dict(rule, uid=rule["id"], reusable=True, app_count=used, created_at=self._STAMP, updated_at=self._STAMP)
+
+        if not rule_id:
+            if method == "POST":
+                problem = self._rule_problem(body, False)
+                if problem:
+                    return 400, _failure(12130, problem)
+                rule_id = "fake-%08x" % random.getrandbits(32)
+                self.policies[rule_id] = dict(body, id=rule_id)
+                return 201, _success(view(self.policies[rule_id]))
+            found = [view(rule) for rule in self.policies.values()]
+            return 200, _success(found, result_info=_one_page(len(found)))
+        if rule_id not in self.policies:
+            for app in self.apps.values():
+                for entry in app.get("policies") or []:
+                    if isinstance(entry, dict) and "decision" in entry and entry.get("id") == rule_id:
+                        if method != "GET":
+                            return 400, _failure(12130, "this policy belongs to one application")
+                        return 200, _success(dict(entry, uid=rule_id, reusable=False, app_count=1, app_id=app["id"],
+                                                  created_at=self._STAMP, updated_at=self._STAMP))
+            return 404, _failure(12130, "not found")
+        if method == "PUT":
+            problem = self._rule_problem(body, False)
+            if problem:
+                return 400, _failure(12130, problem)
+            self.policies[rule_id] = dict(body, id=rule_id)
+        elif method == "DELETE":
+            del self.policies[rule_id]
+            return 202, _success({"id": rule_id})
+        return 200, _success(view(self.policies[rule_id]))
 
     @staticmethod
     def _route(kept, key, method, item_id, params, body):
@@ -760,14 +991,17 @@ class World:
             raise ValueError("Unknown scenario %r. Known: %s" % (scenario, ", ".join(SCENARIOS)))
         import app as app_package
         from app import cloudflared_agent_state, tunnel_state
-        from app.core import access_log, account_inventory, private_access, state_manager, warp_status
+        from app.core import (access_log, account_control, account_inventory, private_access, state_manager,
+                              warp_status)
         from app.web import config_loader, routes
 
         now = datetime.datetime.now(UTC)
         self.scenario, self.now = scenario, now
         cloudflare = self.cloudflare
         cloudflare.seen.clear()
-        cloudflare.fail_writes = False
+        cloudflare.sent.clear()
+        cloudflare.fail_writes, cloudflare.read_only, cloudflare.writes_left = False, False, None
+        cloudflare.answers_lost, cloudflare.rule_page = 0, None
         cloudflare.log_refused = scenario == "nolog"
         cloudflare.log_page = 1000
         cloudflare.sign_ins = _door_sign_ins(now) if scenario == "doors" else _full_sign_ins(now)
@@ -872,6 +1106,7 @@ class World:
                 cloudflare.dns.setdefault(zone_id, []).extend(records)
             cloudflare.worker_routes, cloudflare.worker_domains = account["worker_routes"], account["worker_domains"]
             cloudflare.apps.update(account["apps"])
+            cloudflare.policies.update(account["policies"])
             cloudflare.routes.update(account["routes"])
             cloudflare.tokens, cloudflare.idps, cloudflare.profiles = account["tokens"], account["idps"], account["profiles"]
             rnd = random.Random(5)
@@ -881,6 +1116,7 @@ class World:
 
         with state_manager.state_lock:
             state_manager.state_extensions.pop(private_access.STATE_KEY, None)
+            state_manager.state_extensions.pop(account_control.STATE_KEY, None)
             if shared:
                 state_manager.state_extensions[private_access.STATE_KEY] = {"entries": shared}
             for store, content in ((state_manager.managed_rules, rules), (state_manager.access_groups, groups),
