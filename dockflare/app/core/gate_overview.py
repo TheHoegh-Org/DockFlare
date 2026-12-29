@@ -29,16 +29,27 @@ Words used here:
            policy DockFlare cannot read ("custom"), or an access group that is
            gone or has no rules ("broken")
   check    one question a door asks: where are you, who are you, are you on the list
+
+The devices side (WARP, the Cloudflare One client) adds two things. A door can
+ask for a device check on top of its other questions: then its visitors come
+from the account's own devices. And a container can be shared privately: it
+has no address on the internet, only a route for enrolled devices. Those are
+services of the kind "private", behind the one door of the kind "devices".
 """
 import datetime
 
 from app.core.access_policy_rules import effective_access_policies, is_system_access_group
+from app.core.device_door import GROUP_ID as DEVICE_GROUP_ID, GROUP_NAME as DEVICE_GROUP_NAME
+from app.core.private_access import split_needs
 
 RECENT_LIMIT = 20
+DEVICES_SHOWN = 12
+CONTAINERS_SHOWN = 60
+PRIVATE_DOOR_ID = "devices"
 
 # Rule types the checks below understand. Anything else in a policy is counted
 # and named, so the picture never claims to show the whole policy when it does not.
-_KNOWN_RULE_TYPES = {"email", "email_domain", "everyone", "login_method", "geo", "ip"}
+_KNOWN_RULE_TYPES = {"email", "email_domain", "everyone", "login_method", "geo", "ip", "device_posture"}
 
 
 def _as_list(value):
@@ -94,8 +105,9 @@ def describe_policies(policies, idps_by_id=None, sign_in_methods=None):
     """Read a list of Access policies as the three questions the gate asks.
 
     Returns public (True when everyone is let through without signing in) and
-    checks: where (a country rule), who (how one signs in) and list (who is
-    let in). A check that the policies do not contain is None.
+    checks: where (a country rule), who (how one signs in), list (who is
+    let in) and device (the device checks every way in asks for). A check that
+    the policies do not contain is None.
 
     sign_in_methods are the ids of the methods the door accepts, when the
     caller knows them; without it the policies' own sign-in rules are used.
@@ -122,7 +134,7 @@ def describe_policies(policies, idps_by_id=None, sign_in_methods=None):
 
     emails, domains, method_ids, other_rules = [], [], [], []
     everyone = False
-    blocked_sets, only_sets = [], []
+    blocked_sets, only_sets, device_sets = [], [], []
     for policy in deciding:
         include = [r for r in _as_list(policy.get("include")) if isinstance(r, dict)]
         require = [r for r in _as_list(policy.get("require")) if isinstance(r, dict)]
@@ -142,6 +154,14 @@ def describe_policies(policies, idps_by_id=None, sign_in_methods=None):
                     method_ids.append(value)
         if any("everyone" in rule for rule in include):
             everyone = True
+        # A device check that must pass: one the policy requires, or the only thing it includes.
+        asked = [rule for rule in require if "device_posture" in rule]
+        if not asked and include and all("device_posture" in rule for rule in include):
+            asked = include
+            everyone = True
+        device_sets.append({
+            str((rule["device_posture"] or {}).get("integration_uid") or "") for rule in asked
+        } - {""})
         blocked_sets.append({
             str((rule["geo"] or {}).get("country_code") or "").upper()
             for rule in exclude if "geo" in rule
@@ -166,6 +186,10 @@ def describe_policies(policies, idps_by_id=None, sign_in_methods=None):
 
     who = None
     people = None
+    device = None
+    if not public and device_sets and all(device_sets):
+        # Only when every deciding policy asks for one: otherwise there is a way in without it.
+        device = {"ids": sorted(set.union(*device_sets))}
     if not public:
         ids = method_ids if sign_in_methods is None else [idp for idp in _as_list(sign_in_methods) if idp]
         methods = []
@@ -181,7 +205,7 @@ def describe_policies(policies, idps_by_id=None, sign_in_methods=None):
 
     return {
         "public": public,
-        "checks": {"where": where, "who": who, "list": people},
+        "checks": {"where": where, "who": who, "list": people, "device": device},
         "ip_bypass": ip_bypass,
         "other_rules": other_rules,
         "extra_policies": len(other_decisions),
@@ -208,14 +232,19 @@ def infer_stop_reason(event, door):
     Cloudflare's log says that a sign-in was refused, not why. A refused
     visitor has signed in, so what stopped them is the door's own rules:
     someone who is not on the list was stopped there; someone who is on it can
-    only have met the country rule. Anything else stays "other".
+    only have met the country rule or the device check. With both of those in
+    place the log cannot tell them apart, and anything else stays "other" too.
     """
     checks = door.get("checks") or {}
     people = checks.get("list")
     if people is not None and not people.get("everyone") and not _on_list(event.get("email"), people):
         return "list" if event.get("email") else "other"
+    if checks.get("where") and checks.get("device"):
+        return "other"
     if checks.get("where"):
         return "where"
+    if checks.get("device"):
+        return "device"
     return "other"
 
 
@@ -267,6 +296,7 @@ def _service_entry(rule_key, rule, agents, container_names):
     stopped = rule.get("status") == "pending_deletion"
     return {
         "id": rule_key,
+        "kind": "public",
         "tag": tag,
         "hostname": hostname,
         "path": path,
@@ -326,7 +356,7 @@ def _build_door(door_id, kind, details, groups, idps_by_id):
         "editable": False,
         "system": False,
         "session": "",
-        "checks": {"where": None, "who": None, "list": None},
+        "checks": {"where": None, "who": None, "list": None, "device": None},
         "ip_bypass": [],
         "other_rules": [],
         "extra_policies": 0,
@@ -376,7 +406,108 @@ def _build_door(door_id, kind, details, groups, idps_by_id):
     return door
 
 
-_DOOR_ORDER = {"open": 0, "public": 1, "auth": 2, "zone": 3, "custom": 4, "broken": 5}
+_DOOR_ORDER = {"open": 0, "public": 1, "auth": 2, "zone": 3, "custom": 4, "broken": 5, "devices": 6}
+
+
+def _private_entry(entry):
+    """One privately shared container, in the shape of a service."""
+    name = str(entry.get("name") or "")
+    ip = str(entry.get("ip") or "")
+    host = str(entry.get("hostname") or "") if entry.get("name_state") == "ok" else ""
+    ports = [port for port in _as_list(entry.get("ports")) if isinstance(port, int)]
+    state = str(entry.get("state") or "error")
+    return {
+        "id": "private:" + name,
+        "kind": "private",
+        "tag": name,
+        "hostname": host,
+        "path": "",
+        # The name when Cloudflare took it, else the address; neither while the container is away.
+        "address": host or ip,
+        "url": None,
+        "target": name,
+        "target_host": name,
+        "target_port": str(ports[0]) if len(ports) == 1 else "",
+        "machine": "",
+        "source": "private",
+        "status": "running" if state == "active" else "stopped",
+        "delete_at": None,
+        "zone": "",
+        "tunnel": "",
+        "access_override": False,
+        "unconfirmed": False,
+        "zone_default": False,
+        "app_id": "",
+        "counted": False,
+        "allowed": 0,
+        "denied": 0,
+        "reasons": {},
+        "door": PRIVATE_DOOR_ID,
+        "private": {
+            "name": name,
+            "ip": ip,
+            "host": host,
+            "ports": ports,
+            # active, waiting (the container is not running) or error (Cloudflare did not take the route)
+            "state": state,
+            "error": str(entry.get("error") or ""),
+            # ok, off (not a host name), or why Cloudflare did not take the name
+            "name_state": str(entry.get("name_state") or "off"),
+            "since": _iso(entry.get("since")),
+        },
+    }
+
+
+def _devices_block(warp, private, rules):
+    """What the gate shows about the account's own devices and what they can be given."""
+    warp = warp or {}
+    private = private or {}
+    devices = [device for device in _as_list(warp.get("devices")) if isinstance(device, dict)]
+    shared = {str(entry.get("name") or "") for entry in _as_list(private.get("entries")) if isinstance(entry, dict)}
+    published = {rule.get("container_id") for rule in rules.values()
+                 if isinstance(rule, dict) and rule.get("container_id")}
+    containers = []
+    for info in _as_list(private.get("containers")):
+        if not isinstance(info, dict) or not info.get("name") or info["name"] in shared:
+            continue
+        containers.append({
+            "name": str(info["name"]),
+            # False: the container is not on the Docker network the tunnel can reach.
+            "reachable": bool(info.get("ip")),
+            "ports": [port for port in _as_list(info.get("ports")) if isinstance(port, int)],
+            "published": info.get("id") in published,
+        })
+    containers.sort(key=lambda item: item["name"].lower())
+    subnet = str(private.get("subnet") or "")
+    names_subnet = str((warp.get("names") or {}).get("subnet") or "")
+    return {
+        # How the device list could be read: ok, forbidden, missing, error, unconfigured or loading.
+        "status": str(warp.get("status") or "loading"),
+        "count": len(devices),
+        "truncated": bool(warp.get("truncated")),
+        "devices": [{
+            "name": str(device.get("name") or ""),
+            "kind": str(device.get("kind") or ""),
+            "user": str(device.get("user") or ""),
+            "last_seen": _iso(device.get("last_seen")),
+        } for device in devices[:DEVICES_SHOWN]],
+        "team": str((warp.get("team") or {}).get("name") or ""),
+        # None where Cloudflare could not be asked.
+        "proxy": warp.get("proxy") if isinstance(warp.get("proxy"), dict) else None,
+        # What the default device profile's Split Tunnels need before the Docker
+        # network's addresses are carried; None while that network is not known.
+        "split": split_needs(warp.get("split"), subnet) if subnet else None,
+        # The same for the range a private name is answered from; None where it could not be read.
+        "names": split_needs(warp.get("split"), names_subnet) if names_subnet else None,
+        "private": {
+            "available": bool(private.get("available")),
+            "reason": str(private.get("reason") or ""),
+            "network": str(private.get("network") or ""),
+            "subnet": subnet,
+        },
+        "containers": containers[:CONTAINERS_SHOWN],
+        "containers_total": len(containers),
+    }
 
 
 def _bucket_index(at, now, offset_minutes):
@@ -386,13 +517,16 @@ def _bucket_index(at, now, offset_minutes):
 
 
 def build_overview(rules, groups, agents=None, idps=None, container_names=None,
-                   sign_ins=None, zone_defaults=None, now=None, tz_offset_minutes=0):
+                   sign_ins=None, zone_defaults=None, now=None, tz_offset_minutes=0,
+                   warp=None, private=None):
     """Assemble the gate overview.
 
     rules, groups, agents and idps are snapshots of DockFlare's state.
     container_names maps container ids to names. sign_ins is the answer of
     access_log.get_sign_ins() or None. zone_defaults maps a zone name to True
-    when a zone-wide Access policy covers it.
+    when a zone-wide Access policy covers it. warp is the answer of
+    warp_status.get_status() and private that of private_access.snapshot();
+    without them the overview holds nothing about devices.
     """
     rules = rules or {}
     groups = groups or {}
@@ -492,7 +626,19 @@ def build_overview(rules, groups, agents=None, idps=None, container_names=None,
 
     door_list = sorted(doors.values(), key=lambda d: (_DOOR_ORDER.get(d["kind"], 9), d["name"].lower(), d["id"]))
 
-    options = [{"id": "", "kind": "open", "name": "", "system": False, "empty": False}]
+    # What kind of device check a door asks for, where Cloudflare could be asked.
+    posture = (warp or {}).get("posture")
+    for door in door_list:
+        device = door["checks"].get("device")
+        if not device:
+            continue
+        known = [posture.get(check_id) or {} for check_id in device["ids"]] if isinstance(posture, dict) else []
+        kinds = [str(check.get("type") or "") for check in known]
+        device["kind"] = ("gateway" if "gateway" in kinds else "warp" if "warp" in kinds
+                          else "other" if any(kinds) else "unknown")
+        device["names"] = [str(check.get("name") or "") for check in known if check.get("name")]
+
+    options = [{"id": "", "kind": "open", "name": "", "system": False, "empty": False, "device": False}]
     for group_id in sorted(groups, key=lambda g: str((groups[g] or {}).get("display_name") or g).lower()):
         group = groups[group_id]
         if not isinstance(group, dict) or group.get("hide_from_ui"):
@@ -505,7 +651,12 @@ def build_overview(rules, groups, agents=None, idps=None, container_names=None,
             "system": is_system_access_group(group_id, group),
             # A door without rules cannot be put in front of anything.
             "empty": described["empty"],
+            "device": bool(described["checks"].get("device")),
         })
+    if warp is not None and not isinstance(groups.get(DEVICE_GROUP_ID), dict):
+        # Offered before it exists: choosing it creates the group and its device check.
+        options.append({"id": DEVICE_GROUP_ID, "kind": "auth", "name": DEVICE_GROUP_NAME, "system": True,
+                        "empty": False, "device": True, "new": True})
     options.sort(key=lambda o: (_DOOR_ORDER.get(o["kind"], 9), o["name"].lower()))
 
     for service in services:
@@ -521,25 +672,46 @@ def build_overview(rules, groups, agents=None, idps=None, container_names=None,
 
     reaches = [reach(service) for service in services]
     running = sum(1 for s in services if s["status"] == "running")
+    public_count = len(services)
+
+    # Privately shared containers stand behind one door of their own. They are
+    # added last: the totals and the sign-in log are about published addresses.
+    private_services = [_private_entry(entry) for entry in _as_list((private or {}).get("entries"))
+                        if isinstance(entry, dict) and entry.get("name")]
+    private_services.sort(key=lambda s: (s["status"] != "running", s["tag"].lower()))
+    if private_services:
+        door = _build_door(PRIVATE_DOOR_ID, "devices", {}, groups, idps_by_id)
+        door["system"] = True
+        door["checks"]["device"] = {"ids": [], "kind": "enrolled", "names": []}
+        door["services"] = [service["id"] for service in private_services]
+        door_list.append(door)
+        for service in private_services:
+            del service["app_id"]
+        services.extend(private_services)
+
+    devices = _devices_block(warp, private, rules) if (warp is not None or private is not None) else None
     return {
         "generated_at": _iso(now),
         "doors": door_list,
         "services": services,
         "options": options,
         "totals": {
-            "services": len(services),
+            "services": public_count,
             "running": running,
-            "stopped": len(services) - running,
+            "stopped": public_count - running,
             # Reached without a sign-in, after a sign-in, or not known from here:
             # the door is kept at Cloudflare, cannot be read, or was never confirmed.
             "open": reaches.count("open"),
             "asking": reaches.count("asking"),
             "unknown": reaches.count("unknown"),
+            "private": len(private_services),
         },
+        # None when the caller did not ask about devices.
+        "warp": devices,
         "sign_ins": {
             "status": status,
             # False when every address is open: then there is nothing for the log to hold.
-            "expected": any(door["kind"] not in ("open", "public") for door in door_list),
+            "expected": any(door["kind"] not in ("open", "public", "devices") for door in door_list),
             "window_hours": (sign_ins or {}).get("window_hours") or 24,
             "truncated": bool((sign_ins or {}).get("truncated")),
             "fetched_at": _iso((sign_ins or {}).get("fetched_at")),

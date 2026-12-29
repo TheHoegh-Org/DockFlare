@@ -17,8 +17,9 @@
 # dockflare/app/web/gate_routes.py
 """Routes behind the dashboard's gate view.
 
-Two routes: one reads the overview, one moves a service to another door.
-Editing what a door asks stays in the Access Policies page.
+Three routes: one reads the overview, one moves a service to another door,
+and one shares a container with the account's own devices or stops sharing
+it. Editing what a door asks stays in the Access Policies page.
 """
 import copy
 import logging
@@ -30,7 +31,7 @@ from flask_wtf.csrf import generate_csrf
 
 import app as app_module
 from app import config, cloudflared_agent_state, publish_state_event, tunnel_state
-from app.core import access_log
+from app.core import access_log, device_door, private_access, warp_status
 from app.core.access_manager import handle_access_policy_from_labels
 from app.core.access_policy_rules import effective_access_policies
 from app.core.gate_overview import build_overview
@@ -70,17 +71,14 @@ def inject_tunnel_summary():
     return {"shell_tunnel": tunnel_summary()}
 
 
-def _docker_inventory(rules):
-    """Return container names by id, and the running containers no rule points at."""
-    client = app_module.docker_client
-    if not client:
-        return {}, None
-    try:
-        containers = client.containers.list(all=True, sparse=True)
-    except TypeError:
-        containers = client.containers.list(all=True)
-    except Exception:  # pylint: disable=broad-except
-        logging.debug("Gate view: container list unavailable", exc_info=True)
+def _docker_inventory(rules, containers, private_names=()):
+    """Return container names by id, and the running containers nothing points at.
+
+    containers is one Docker listing (None when Docker did not answer).
+    private_names are the containers shared with the account's devices: they
+    have a row in the gate, so they are not listed as unshared.
+    """
+    if containers is None:
         return {}, None
 
     used = {rule.get("container_id") for rule in rules.values() if rule.get("container_id")}
@@ -97,7 +95,7 @@ def _docker_inventory(rules):
             running = container.status == "running"
         except Exception:  # pylint: disable=broad-except
             continue
-        if not running or container_id in used or not name:
+        if not running or container_id in used or not name or name in private_names:
             continue
         if name == tunnel_container or (len(own_id) >= 12 and container_id.startswith(own_id)):
             continue
@@ -113,13 +111,18 @@ def build_gate_payload(live=True, tz_offset_minutes=0):
     where there are any. The dashboard page renders with that, so it never
     waits for Cloudflare, and then fetches the live version.
     """
+    device_door.keep_built_in()
     with state_lock:
         rules = copy.deepcopy(dict(managed_rules))
         groups = copy.deepcopy(dict(access_groups))
         idps = copy.deepcopy(dict(identity_providers))
     agents = list_agents()
 
-    container_names, unshared = _docker_inventory(rules)
+    # One Docker listing serves the names, the unshared strip and private access.
+    containers = private_access.list_containers()
+    private = private_access.snapshot(containers)
+    container_names, unshared = _docker_inventory(
+        rules, containers, {entry.get("name") for entry in private["entries"]})
 
     zone_defaults = {}
     for rule in rules.values():
@@ -132,6 +135,7 @@ def build_gate_payload(live=True, tz_offset_minutes=0):
     overview = build_overview(
         rules, groups, agents=agents, idps=idps, container_names=container_names,
         sign_ins=sign_ins, zone_defaults=zone_defaults, tz_offset_minutes=tz_offset_minutes,
+        warp=warp_status.get_status(cached_only=not live), private=private,
     )
     overview["unshared"] = unshared
     overview["tunnel"] = tunnel_summary()
@@ -182,6 +186,22 @@ def set_service_door():
             return jsonify({"success": False, "error": "not_found"}), 404
         if rule.get("status") != "active":
             return jsonify({"success": False, "error": "stopped"}), 409
+        make_device_door = group_id == device_door.GROUP_ID and group_id not in access_groups
+    if make_device_door:
+        # The door "Only my devices" is made the first time it is asked for.
+        made = device_door.ensure_group()
+        if not made["success"]:
+            logging.warning("Gate view: the door 'Only my devices' could not be made (%s).", made["error"])
+            status = 409 if made["error"] in ("check_forbidden", "unconfigured") else 502
+            return jsonify({"success": False, "error": made["error"]}), status
+        warp_status.forget_cached()
+
+    with state_lock:
+        rule = managed_rules.get(rule_key)
+        if not rule:
+            return jsonify({"success": False, "error": "not_found"}), 404
+        if rule.get("status") != "active":
+            return jsonify({"success": False, "error": "stopped"}), 409
         if group_id:
             group = access_groups.get(group_id)
             if not isinstance(group, dict):
@@ -224,3 +244,31 @@ def set_service_door():
         return jsonify({"success": False, "error": "cloudflare"}), 502
     logging.info("Gate view: %s now uses %s.", rule_key, group_id or "no access policy")
     return jsonify({"success": True, "changed": True})
+
+
+@gate_bp.route('/ui/gate/private', methods=['POST'])
+@login_required
+def set_private_access():
+    """Share one container with the account's own devices, or stop sharing it.
+
+    Expects {"container": name, "share": true|false}. The work, and what can
+    go wrong, is in private_access.enable and private_access.disable.
+    """
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("container") or "").strip()
+    share = data.get("share")
+    if not name or not isinstance(share, bool):
+        return jsonify({"success": False, "error": "bad_request"}), 400
+
+    result = private_access.enable(name) if share else private_access.disable(name)
+    if not result["success"]:
+        error = result["error"]
+        logging.warning("Gate view: private access for %r was not changed (%s).", name[:80], error)
+        if error == "closing":
+            # Stopped, but not gone at Cloudflare yet: the gate shows it as being closed.
+            publish_state_event('snapshot_refresh')
+        status = 502 if error in ("cloudflare", "persistence", "closing") else 409
+        return jsonify({"success": False, "error": error}), status
+    if result.get("changed"):
+        publish_state_event('snapshot_refresh')
+    return jsonify({"success": True, "changed": bool(result.get("changed"))})
