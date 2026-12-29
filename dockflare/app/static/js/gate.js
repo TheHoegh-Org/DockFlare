@@ -128,6 +128,7 @@
         if (d.kind === 'open') return T('note_open');
         if (d.kind === 'zone') return T('note_zone');
         if (d.kind === 'custom') return T('note_custom');
+        if (d.kind === 'broken') return T(d.broken === 'empty' ? 'note_empty' : 'note_missing');
         if (d.kind === 'public') return T('note_public');
         return '';
     }
@@ -192,6 +193,7 @@
             var left = s.delete_at ? timeLeft(s.delete_at) : '';
             return left ? T('row_stopped_in', { time: left }) : T('row_stopped');
         }
+        if (s.unconfirmed) return T('row_unconfirmed');
         return (s.machine ? s.machine + ' · ' : '') + s.target;
     }
     function rowHtml(s, style) {
@@ -201,7 +203,8 @@
             '<button type="button" class="g-pick" data-act="pick" data-id="' + esc(s.id) + '" data-fid="pick:' + esc(s.id) + '"' +
             ' aria-pressed="' + cur + '" aria-label="' + esc(T('row_aria', { name: s.tag, address: s.address, door: doorName(state.doors[s.door]) })) + '"></button>' +
             tagHtml(s) +
-            '<span class="g-ad" title="' + esc(s.address + ' → ' + s.target) + '"><b>' + esc(s.address) + '</b><small>' + esc(rowLine(s)) + '</small></span>' +
+            '<span class="g-ad" title="' + esc(s.address + ' → ' + s.target) + '"><b>' + esc(s.address) + '</b>' +
+            '<small' + (s.unconfirmed && s.status === 'running' ? ' class="bad"' : '') + '>' + esc(rowLine(s)) + '</small></span>' +
             '<span class="g-nn"' + (counted ? ' title="' + esc(T('count_title', { ok: s.allowed, no: s.denied })) + '"' : '') + '>' + (counted ? s.allowed : '') + '</span>' +
             '</div>';
     }
@@ -223,9 +226,9 @@
             '</div>';
         return { html: html, h: h };
     }
-    // Cloudflare only logs sign-ins, so there are numbers only where a door asks for one.
+    // Cloudflare only logs sign-ins, so there are numbers only where a door can ask for one.
     function countsSignIns() {
-        return state.model.doors.some(function (d) { return d.kind === 'auth'; });
+        return !!state.model.sign_ins.expected;
     }
     function counting() {
         return state.model.sign_ins.status === 'ok' && countsSignIns();
@@ -249,6 +252,7 @@
         } else {
             bits.push(TN('lead_addresses', totals.services));
             bits.push(T('lead_split', { open: totals.open, asking: totals.asking }));
+            if (totals.unknown) bits.push(T('lead_unknown', { n: totals.unknown }));
             if (counting()) {
                 bits.push(si.total ? TN('lead_signins', si.total, { ok: si.allowed, no: si.denied }) : T('lead_signins_none'));
             }
@@ -272,6 +276,13 @@
         if (loose.length) {
             html += '<p class="g-warn" role="status"><i aria-hidden="true">!</i><span>' + esc(T('warn_unconfirmed', { address: loose[0].address })) +
                 ' <button type="button" class="g-lnk" data-act="pick" data-id="' + esc(loose[0].id) + '" data-fid="warn-loose">' + esc(T('show', { name: loose[0].tag })) + '</button></span></p>';
+        }
+        var broken = m.services.filter(function (s) { return state.doors[s.door] && state.doors[s.door].kind === 'broken'; });
+        if (broken.length) {
+            var lost = state.doors[broken[0].door];
+            html += '<p class="g-warn" role="status"><i aria-hidden="true">!</i><span>' +
+                esc(T(lost.broken === 'empty' ? 'warn_empty' : 'warn_missing', { address: broken[0].address, door: lost.name })) +
+                ' <button type="button" class="g-lnk" data-act="pick" data-id="' + esc(broken[0].id) + '" data-fid="warn-broken">' + esc(T('show', { name: broken[0].tag })) + '</button></span></p>';
         }
         var notice = noticeText();
         if (notice) {
@@ -458,8 +469,8 @@
                 if (t.ok) {
                     path = start + ' L' + G.GR + ',' + num(yd) + ' ' + curve(G.GR, yd, G.XC, row.cy);
                     len = arc(G.GL - G.XS, yd - ys) + G.GW + arc(G.XC - G.GR, row.cy - yd);
-                    tip = t.hollow ? T(door.kind === 'auth' ? 'tip_path' : 'tip_open', { door: name, name: s.tag })
-                                   : TN('tip_in', t.n, { door: name, name: s.tag });
+                    tip = !t.hollow ? TN('tip_in', t.n, { door: name, name: s.tag })
+                        : T(door.kind === 'auth' ? 'tip_path' : door.kind === 'open' || door.kind === 'public' ? 'tip_open' : 'tip_unread', { door: name, name: s.tag });
                     state.paths[s.id] = state.paths[s.id] || { no: {} };
                     state.paths[s.id].ok = { d: path, len: len };
                 } else {
@@ -628,7 +639,7 @@
 
         h += '<h3>' + esc(T('dock_who_can', { name: s.tag })) + '</h3><div class="g-seg" role="group" aria-label="' + esc(T('dock_who_can', { name: s.tag })) + '">';
         if (current === null) {
-            h += '<button type="button" class="on" disabled aria-pressed="true"><i class="auth" aria-hidden="true"></i><span>' + esc(doorName(d)) + '</span></button>';
+            h += '<button type="button" class="on" disabled aria-pressed="true"><i class="' + (d.kind === 'auth' ? 'auth' : d.kind === 'public' ? 'open' : '') + '" aria-hidden="true"></i><span>' + esc(doorName(d)) + '</span></button>';
         }
         m.options.forEach(function (o) {
             var on = current !== null && o.id === current;
@@ -648,8 +659,10 @@
         else if (d.kind === 'public') say.push({ text: T('say_public') });
         else if (d.kind === 'zone') say.push({ text: T('say_zone', { zone: d.zone }) });
         else if (d.kind === 'custom') say.push({ text: T('say_custom') });
-        if (d.group_ids.length > 1) say.push({ text: T('say_multi') });
+        else if (d.kind === 'broken' && d.broken === 'empty') say.push({ text: T('say_empty'), bad: true });
+        if (d.group_ids.length > 1 && d.kind !== 'broken') say.push({ text: T('say_multi') });
         if (d.missing_groups.length) say.push({ text: T('say_missing', { names: d.missing_groups.join(', ') }), bad: true });
+        if (d.kind === 'broken') say.push({ text: T('say_broken') });
         if (s.status !== 'running') say.push({ text: T('say_stopped') });
         else if (s.access_override && s.source !== 'manual') say.push({ text: T('say_override') });
         say.forEach(function (line) { h += '<p class="g-say' + (line.bad ? ' bad' : '') + '">' + esc(line.text) + '</p>'; });

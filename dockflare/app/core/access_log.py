@@ -21,6 +21,14 @@ The dashboard's gate view shows who signed in to the protected addresses. That
 comes from one Cloudflare endpoint, and this module is the only place that calls
 it. Nothing here changes anything at Cloudflare.
 
+The endpoint is GET /accounts/{account_id}/access/logs/access_requests. Its
+parameters (direction, since, until, limit) and the fields of a row (action,
+allowed, app_domain, app_uid, connection, created_at, ip_address, ray_id,
+user_email) are the ones in Cloudflare's published API description, as generated
+into its `cloudflare` Python package 5.11.0. That description gives no page
+sizes and does not say whether "until" includes its own moment, so the reader
+below assumes neither.
+
 Two rules keep it cheap and quiet:
   * results are cached in memory, so an open dashboard is one request per
     cache period no matter how many browsers poll it;
@@ -47,6 +55,16 @@ CACHE_SECONDS = {"ok": 45, "error": 60, "forbidden": 300, "unconfigured": 300}
 # Page sizes tried in order. Cloudflare rejects a size it does not accept with
 # HTTP 400, and the next smaller one is tried.
 PAGE_SIZES = (1000, 100, 25)
+
+# Cloudflare's description of the endpoint does not say how many rows one answer
+# can hold, so an answer shorter than the size asked for is no proof that the
+# day is complete. Only an answer with fewer rows than the smallest page
+# Cloudflare's API uses anywhere is taken as the end of the log; after any other
+# answer, the rows older than it are asked for.
+SMALLEST_PAGE = 20
+
+# One refresh asks at most this many times.
+MAX_REQUESTS = 8
 
 ZONE_DEFAULT_CACHE_SECONDS = 600
 
@@ -75,6 +93,14 @@ def parse_time(value):
     return parsed.astimezone(datetime.timezone.utc)
 
 
+def app_address(value):
+    """An Access application's domain as an address: lower case, no scheme, no trailing slash."""
+    text = str(value or "").strip().lower()
+    if "://" in text:
+        text = text.split("://", 1)[1]
+    return text.rstrip("/")
+
+
 def normalise_event(row):
     """Reduce one log row to the fields the gate view uses, or None to skip it."""
     if not isinstance(row, dict):
@@ -90,7 +116,7 @@ def normalise_event(row):
         "email": str(row.get("user_email") or "").strip().lower(),
         "ip": str(row.get("ip_address") or "").strip(),
         "app_uid": str(row.get("app_uid") or "").strip(),
-        "app_domain": str(row.get("app_domain") or "").strip().lower().rstrip("/"),
+        "app_domain": app_address(row.get("app_domain")),
         "connection": str(row.get("connection") or "").strip(),
         "ray_id": str(row.get("ray_id") or "").strip(),
     }
@@ -101,35 +127,76 @@ def _status_of(exc):
     return getattr(response, "status_code", None)
 
 
-def _fetch(account_id, since):
-    endpoint = f"/accounts/{account_id}/access/logs/access_requests"
-    since_text = since.strftime("%Y-%m-%dT%H:%M:%SZ")
-    for size in PAGE_SIZES:
-        params = {"direction": "desc", "since": since_text, "limit": size}
+def _stamp(moment):
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _row_key(row):
+    return tuple(str(row.get(name) or "")
+                 for name in ("ray_id", "created_at", "user_email", "app_uid", "action", "allowed"))
+
+
+def _request(endpoint, params, sizes):
+    """Ask once, with the largest page size Cloudflare accepts.
+
+    Returns (status, rows). A size Cloudflare rejects is taken out of sizes, so
+    the requests that follow start with one that worked.
+    """
+    while sizes:
         try:
-            payload = cloudflare_api.cf_api_request("GET", endpoint, params=params, log_errors=False)
+            payload = cloudflare_api.cf_api_request(
+                "GET", endpoint, params=dict(params, limit=sizes[0]), log_errors=False)
         except requests.exceptions.RequestException as exc:
             status = _status_of(exc)
             if status in (401, 403) or getattr(exc, "cf_error_code", None) == 10000:
-                return {"status": "forbidden", "events": [], "truncated": False}
+                return "forbidden", []
             if status == 400:
+                sizes.pop(0)
                 continue
             logging.warning("Access sign-in log could not be read: %s", type(exc).__name__)
-            return {"status": "error", "events": [], "truncated": False}
+            return "error", []
         except Exception:  # pylint: disable=broad-except
             logging.exception("Access sign-in log: unexpected failure")
-            return {"status": "error", "events": [], "truncated": False}
-
+            return "error", []
         rows = payload.get("result") if isinstance(payload, dict) else None
-        if not isinstance(rows, list):
-            rows = []
-        events = [event for event in (normalise_event(row) for row in rows) if event]
-        events = [event for event in events if event["at"] >= since]
-        events.sort(key=lambda event: event["at"], reverse=True)
-        return {"status": "ok", "events": events, "truncated": len(rows) >= size}
+        return "ok", [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
 
     logging.warning("Access sign-in log: Cloudflare rejected every page size tried.")
-    return {"status": "error", "events": [], "truncated": False}
+    return "error", []
+
+
+def _fetch(account_id, since):
+    endpoint = f"/accounts/{account_id}/access/logs/access_requests"
+    params = {"direction": "desc", "since": _stamp(since)}
+    sizes = list(PAGE_SIZES)
+    events, seen, complete = [], set(), False
+
+    for request_number in range(MAX_REQUESTS):
+        status, rows = _request(endpoint, params, sizes)
+        if status != "ok":
+            if request_number == 0:
+                return {"status": status, "events": [], "truncated": False}
+            break  # what came is kept, and marked as possibly not everything
+
+        new_rows = [row for row in rows if _row_key(row) not in seen]
+        seen.update(_row_key(row) for row in new_rows)
+        events.extend(event for event in map(normalise_event, new_rows) if event and event["at"] >= since)
+        if len(rows) < SMALLEST_PAGE:
+            complete = True
+            break
+        times = [at for at in (parse_time(row.get("created_at")) for row in new_rows) if at]
+        if not times:
+            break  # a full page that brings nothing to go on from
+        oldest = min(times)
+        if oldest < since:
+            complete = True
+            break
+        # The whole second of the oldest row is asked for again: whether "until"
+        # includes its own moment is not described, and repeats are recognised.
+        params["until"] = _stamp(oldest.replace(microsecond=0) + datetime.timedelta(seconds=1))
+
+    events.sort(key=lambda event: event["at"], reverse=True)
+    return {"status": "ok", "events": events, "truncated": not complete}
 
 
 def _loading(now):
@@ -141,8 +208,8 @@ def get_sign_ins(account_id=None, now=None, cached_only=False):
     """Return the sign-in events of the last WINDOW_HOURS hours.
 
     The result is a dict: status ("ok", "forbidden", "error", "unconfigured" or
-    "loading"), events (newest first), truncated (True when the page was full,
-    so older events in the window are missing), fetched_at and window_hours.
+    "loading"), events (newest first), truncated (True unless it is certain that
+    every event in the window was fetched), fetched_at and window_hours.
 
     With cached_only nothing is asked of Cloudflare: the answer is the cached
     one, or "loading" when there is none. Only one request is in flight at a

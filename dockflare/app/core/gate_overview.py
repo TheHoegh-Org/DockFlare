@@ -25,7 +25,9 @@ not call Cloudflare or Docker and it does not change anything.
 Words used here:
   service  one managed rule, i.e. one published address
   door     what decides who reaches a service: nothing ("open"), one or more
-           access groups, the zone-wide policy, or a policy DockFlare cannot read
+           access groups ("public" or "auth"), the zone-wide policy ("zone"), a
+           policy DockFlare cannot read ("custom"), or an access group that is
+           gone or has no rules ("broken")
   check    one question a door asks: where are you, who are you, are you on the list
 """
 import datetime
@@ -88,12 +90,15 @@ def _rule_types(rules):
     return [next(iter(rule), None) for rule in rules if isinstance(rule, dict) and rule]
 
 
-def describe_policies(policies, idps_by_id=None, allowed_idps=None):
+def describe_policies(policies, idps_by_id=None, sign_in_methods=None):
     """Read a list of Access policies as the three questions the gate asks.
 
     Returns public (True when everyone is let through without signing in) and
     checks: where (a country rule), who (how one signs in) and list (who is
     let in). A check that the policies do not contain is None.
+
+    sign_in_methods are the ids of the methods the door accepts, when the
+    caller knows them; without it the policies' own sign-in rules are used.
     """
     idps_by_id = idps_by_id or {}
     policies = [policy for policy in (policies or []) if isinstance(policy, dict)]
@@ -162,7 +167,7 @@ def describe_policies(policies, idps_by_id=None, allowed_idps=None):
     who = None
     people = None
     if not public:
-        ids = method_ids or [idp for idp in _as_list(allowed_idps) if idp]
+        ids = method_ids if sign_in_methods is None else [idp for idp in _as_list(sign_in_methods) if idp]
         methods = []
         for idp_id in ids:
             known = idps_by_id.get(idp_id) or {}
@@ -278,13 +283,33 @@ def _service_entry(rule_key, rule, agents, container_names):
         "tunnel": str(rule.get("tunnel_name") or ""),
         "access_override": bool(rule.get("access_policy_ui_override")),
         # State names a group but no Access app was recorded: Cloudflare may not enforce it.
-        "unconfirmed": rule.get("access_policy_type") == "group" and not rule.get("access_app_id"),
+        "unconfirmed": rule.get("access_policy_type") == "group" and bool(_as_list(rule.get("access_group_id")))
+                       and not rule.get("access_app_id"),
         "app_id": str(rule.get("access_app_id") or ""),
         "counted": False,
         "allowed": 0,
         "denied": 0,
         "reasons": {},
     }
+
+
+def _group_sign_in_methods(group):
+    """The ids of the sign-in methods one access group accepts; empty means any.
+
+    These are the methods its allow rules name, or else the ones the group is
+    limited to. DockFlare offers the visitor the methods of all groups on an
+    address together, so a door with several groups accepts the union.
+    """
+    ids = []
+    for policy in effective_access_policies(group):
+        if not isinstance(policy, dict) or policy.get("decision") != "allow":
+            continue
+        for rule in _as_list(policy.get("include")) + _as_list(policy.get("require")):
+            if isinstance(rule, dict) and "login_method" in rule:
+                value = (rule["login_method"] or {}).get("id")
+                if value and value not in ids:
+                    ids.append(value)
+    return ids or [idp for idp in _as_list(group.get("allowed_idps")) if idp]
 
 
 def _build_door(door_id, kind, details, groups, idps_by_id):
@@ -296,6 +321,8 @@ def _build_door(door_id, kind, details, groups, idps_by_id):
         "zone": details.get("zone", ""),
         "policy_type": details.get("policy_type", ""),
         "missing_groups": [],
+        # Why a "broken" door is broken: "missing" or "empty".
+        "broken": "",
         "editable": False,
         "system": False,
         "session": "",
@@ -303,7 +330,6 @@ def _build_door(door_id, kind, details, groups, idps_by_id):
         "ip_bypass": [],
         "other_rules": [],
         "extra_policies": 0,
-        "known": kind in ("open", "group"),
         "services": [],
         "allowed": 0,
         "denied": 0,
@@ -312,7 +338,7 @@ def _build_door(door_id, kind, details, groups, idps_by_id):
     if kind != "group":
         return door
 
-    policies, names, allowed_idps = [], [], []
+    policies, names, methods = [], [], []
     for group_id in door["group_ids"]:
         group = groups.get(group_id)
         if not isinstance(group, dict):
@@ -321,20 +347,26 @@ def _build_door(door_id, kind, details, groups, idps_by_id):
             continue
         names.append(str(group.get("display_name") or group_id))
         policies.extend(effective_access_policies(group))
-        for idp in _as_list(group.get("allowed_idps")):
-            if idp not in allowed_idps:
-                allowed_idps.append(idp)
+        for idp in _group_sign_in_methods(group):
+            if idp not in methods:
+                methods.append(idp)
         if not door["session"]:
             door["session"] = str(group.get("session_duration") or "")
-
-    described = describe_policies(policies, idps_by_id, allowed_idps)
     door["name"] = " + ".join(names)
+
+    described = describe_policies(policies, idps_by_id, methods)
+    if described["empty"]:
+        # Nothing says what this door asks, so the picture must not pretend to know.
+        door["kind"] = "broken"
+        door["broken"] = "missing" if door["missing_groups"] else "empty"
+        door["session"] = ""
+        return door
+
     door["kind"] = "public" if described["public"] else "auth"
     door["checks"] = described["checks"]
     door["ip_bypass"] = described["ip_bypass"]
     door["other_rules"] = described["other_rules"]
     door["extra_policies"] = described["extra_policies"]
-    door["known"] = not door["missing_groups"] and not described["empty"]
 
     if len(door["group_ids"]) == 1 and not door["missing_groups"]:
         group_id = door["group_ids"][0]
@@ -344,7 +376,7 @@ def _build_door(door_id, kind, details, groups, idps_by_id):
     return door
 
 
-_DOOR_ORDER = {"open": 0, "public": 1, "auth": 2, "zone": 3, "custom": 4}
+_DOOR_ORDER = {"open": 0, "public": 1, "auth": 2, "zone": 3, "custom": 4, "broken": 5}
 
 
 def _bucket_index(at, now, offset_minutes):
@@ -397,7 +429,7 @@ def build_overview(rules, groups, agents=None, idps=None, container_names=None,
     for service in services:
         doors[service["door"]]["services"].append(service["id"])
 
-    # Sign-ins: only doors that make people sign in are logged by Cloudflare.
+    # Sign-ins: Cloudflare only logs them where a door makes people sign in.
     status = (sign_ins or {}).get("status") or "loading"
     events = (sign_ins or {}).get("events") or []
     hours = [{"allowed": 0, "denied": 0} for _ in range(24)]
@@ -408,7 +440,8 @@ def build_overview(rules, groups, agents=None, idps=None, container_names=None,
     by_app = {service["app_id"]: service for service in services if service["app_id"]}
     by_domain = {service["address"].lower(): service for service in services}
     for service in services:
-        service["counted"] = status == "ok" and doors[service["door"]]["kind"] == "auth"
+        service["counted"] = (status == "ok" and doors[service["door"]]["kind"] == "auth"
+                              and not service["unconfirmed"])
 
     if status == "ok":
         for event in events:
@@ -416,7 +449,10 @@ def build_overview(rules, groups, agents=None, idps=None, container_names=None,
             index = _bucket_index(event["at"], now, tz_offset_minutes)
             if not 0 <= index < 24:
                 continue
-            service = by_app.get(event.get("app_uid")) or by_domain.get(event.get("app_domain"))
+            # A door made by hand can cover one path of an address.
+            domain = event.get("app_domain") or ""
+            service = (by_app.get(event.get("app_uid")) or by_domain.get(domain)
+                       or by_domain.get(domain.split("/", 1)[0]))
             if service is None:
                 unmatched += 1
                 continue
@@ -448,6 +484,12 @@ def build_overview(rules, groups, agents=None, idps=None, container_names=None,
                     "can_add": reason == "list" and door["editable"] and "@" in email,
                 })
 
+        # A door DockFlare cannot read may ask for a sign-in too. Where the log
+        # holds sign-ins for such an address, they are drawn like the others.
+        for service in services:
+            if service["allowed"] or service["denied"]:
+                service["counted"] = True
+
     door_list = sorted(doors.values(), key=lambda d: (_DOOR_ORDER.get(d["kind"], 9), d["name"].lower(), d["id"]))
 
     options = [{"id": "", "kind": "open", "name": "", "system": False, "empty": False}]
@@ -469,6 +511,15 @@ def build_overview(rules, groups, agents=None, idps=None, container_names=None,
     for service in services:
         del service["app_id"]
 
+    def reach(service):
+        kind = doors[service["door"]]["kind"]
+        if kind in ("open", "public"):
+            return "open"
+        if kind == "auth" and not service["unconfirmed"]:
+            return "asking"
+        return "unknown"
+
+    reaches = [reach(service) for service in services]
     running = sum(1 for s in services if s["status"] == "running")
     return {
         "generated_at": _iso(now),
@@ -479,11 +530,16 @@ def build_overview(rules, groups, agents=None, idps=None, container_names=None,
             "services": len(services),
             "running": running,
             "stopped": len(services) - running,
-            "open": sum(1 for s in services if doors[s["door"]]["kind"] in ("open", "public")),
-            "asking": sum(1 for s in services if doors[s["door"]]["kind"] not in ("open", "public")),
+            # Reached without a sign-in, after a sign-in, or not known from here:
+            # the door is kept at Cloudflare, cannot be read, or was never confirmed.
+            "open": reaches.count("open"),
+            "asking": reaches.count("asking"),
+            "unknown": reaches.count("unknown"),
         },
         "sign_ins": {
             "status": status,
+            # False when every address is open: then there is nothing for the log to hold.
+            "expected": any(door["kind"] not in ("open", "public") for door in door_list),
             "window_hours": (sign_ins or {}).get("window_hours") or 24,
             "truncated": bool((sign_ins or {}).get("truncated")),
             "fetched_at": _iso((sign_ins or {}).get("fetched_at")),

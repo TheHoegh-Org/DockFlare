@@ -1056,7 +1056,7 @@
     "gate.log_unconfigured": "DockFlare has no Cloudflare account yet, so the sign-in log cannot be read.",
     "gate.log_error_title": "Sign-ins could not be fetched",
     "gate.log_error": "Cloudflare did not answer the request for the sign-in log. DockFlare tries again in a minute.",
-    "gate.log_truncated": "More sign-ins than can be fetched at once. The numbers cover the most recent ones.",
+    "gate.log_truncated": "There may be more sign-ins than could be fetched. The numbers cover the most recent ones.",
     "gate.row_aria": "{name}, {address}, door: {door}",
     "gate.row_stopped": "Stopped. The address leads nowhere",
     "gate.row_stopped_in": "Stopped. Removed in {time}",
@@ -1143,7 +1143,16 @@
     "gate.handover_added": "{email} was added to the list. Nothing changes until you save.",
     "gate.log_no_auth_title": "Nothing to count",
     "gate.log_no_auth": "No door asks for sign-in, so there are no sign-ins to show.",
-    "gate.log_unmatched_one": "{n} more sign-in went to an address DockFlare does not manage.",
-    "gate.log_unmatched_other": "{n} more sign-ins went to addresses DockFlare does not manage.",
-    "gate.err_expired": "This page has been open too long. Reload it and try again."
+    "gate.log_unmatched_one": "{n} more sign-in could not be placed at one of these addresses.",
+    "gate.log_unmatched_other": "{n} more sign-ins could not be placed at one of these addresses.",
+    "gate.err_expired": "This page has been open too long. Reload it and try again.",
+    "gate.lead_unknown": "Not known here: {n}.",
+    "gate.warn_missing": "The door for {address} no longer exists, so it is not known who can reach the address.",
+    "gate.warn_empty": "The door “{door}” has no rules, so it is not known who can reach {address}.",
+    "gate.note_missing": "this door no longer exists",
+    "gate.note_empty": "this door has no rules",
+    "gate.row_unconfirmed": "Door not confirmed",
+    "gate.tip_unread": "{name}: {door}. There are no sign-ins to show for it.",
+    "gate.say_empty": "This door has no rules yet.",
+    "gate.say_broken": "It is not known what Cloudflare asks of visitors to this address. Choose a door to settle it."
 }
