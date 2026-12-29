@@ -110,7 +110,7 @@ The gate has a second way in, drawn in its own colour below the internet: the ph
 
 ### The rest of your Cloudflare account
 
-The gate does not stop at what DockFlare made. It reads your whole Cloudflare account, and only reads it, and draws the rest next to DockFlare's own: tunnels that run on other machines, the names that point at them, the Access applications in front, and the private networks a WARP Connector or a tunnel carries to your devices.
+The gate does not stop at what DockFlare made. It reads your whole Cloudflare account and draws the rest next to DockFlare's own: tunnels that run on other machines, the names that point at them, the Access applications in front, and the private networks a WARP Connector or a tunnel carries to your devices.
 
 ![An account with tunnels and Access applications that were made by hand, drawn next to DockFlare's own addresses](images/gate_view_account.png)
 
@@ -122,7 +122,17 @@ The gate does not stop at what DockFlare made. It reads your whole Cloudflare ac
 
 ![The list of tunnels and of what needs a look](images/gate_view_account_tunnels.png)
 
-What was made outside DockFlare is shown and left as it is: the gate cannot yet switch such a door or edit its list. Gateway policies are not read. The reading was run against one live account with every request that is not a read blocked.
+What was made outside DockFlare can be changed from the gate too, one confirmed step at a time:
+
+- **Move an address behind another door.** Choose the address and pick one of the other doors that exist at Cloudflare. DockFlare rewrites the rules of its Access application in place, or makes an application for a name that had none of its own, with the settings of the wildcard application that decided for it. Rules for service tokens stay.
+- **Change a list.** Take people off the list of a rule or add an e-mail address or a whole domain, for one rule or for every rule behind the door that reads the same. Someone who was stopped can be let in from the list of recent sign-ins.
+- **Undo** takes the last change back and puts what stood at Cloudflare before in its place.
+
+![An address that was made at Cloudflare: the doors it can be moved behind, and the list of its rule open for a change](images/gate_view_control.png)
+
+Nothing is sent when the application was changed at Cloudflare after the page drew it, and after every change DockFlare reads it again and says whether Cloudflare holds what was meant. Applications with blocking rules, with settings DockFlare does not know, or of another kind than self-hosted are left alone, and the gate says why. Tunnels, DNS names and private networks are shown and not changed here. Gateway policies are not read.
+
+The reading was run against one live account with every request that is not a read blocked. The changes have only been carried out on DockFlare's stand-in for Cloudflare, which was also loaded with a copy of that account's applications. They have not been run against a live account: try the first one on an address that does not matter.
 
 ## Architecture Overview
 

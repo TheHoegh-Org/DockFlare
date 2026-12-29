@@ -38,7 +38,7 @@ Below the internet, the gate shows a second way in, in a colour of its own: *You
 
 ### The Rest of Your Cloudflare Account
 
-The gate does not stop at what DockFlare made. It reads your whole Cloudflare account and draws the rest next to DockFlare's own: tunnels that run on other machines, the names that point at them, the Access applications in front, and the private networks a WARP Connector or a tunnel carries to your devices. It only reads. What was made at Cloudflare outside DockFlare is shown and left as it is.
+The gate does not stop at what DockFlare made. It reads your whole Cloudflare account and draws the rest next to DockFlare's own: tunnels that run on other machines, the names that point at them, the Access applications in front, and the private networks a WARP Connector or a tunnel carries to your devices. Reading changes nothing. What was made at Cloudflare outside DockFlare stays as it is until you change it here yourself: such an address can be moved behind another door, and the list of a rule can be changed.
 
 *   **Every name is followed to where it leads.** For each DNS name the gate looks up the tunnel it points at and the public hostname in that tunnel that answers it, and shows the target. A name whose tunnel is not connected, whose tunnel was deleted, or that points at a tunnel with no public hostname for it is drawn in red with the reason. Names answered by a Worker, or sent through Cloudflare's proxy to an address, are shown too.
 *   **The door in front.** The Access application that decides for a name is found the way Cloudflare finds it: an application for the exact name before a wildcard one, and a longer path before a shorter one. A wildcard such as `*.example.com` stands for one level only and never for the bare domain. Addresses that ask the same stand behind one door. A door can be *Open by rule* (a Bypass rule for everyone), *Chosen networks only* (a Bypass rule for certain networks or countries: nobody signs in, everyone else is stopped) or *Closed to people* (only a service token gets in).
@@ -49,7 +49,32 @@ The gate does not stop at what DockFlare made. It reads your whole Cloudflare ac
 *   **Tunnels and what needs a look.** Below the picture, *Tunnels and what needs a look* opens a list of every tunnel and connector with its state, and of everything that looks wrong: addresses that do not answer, service tokens that ran out, names that go straight to an address so that the Access application made for them is never asked, public hostnames in a tunnel that no name points at, and Access applications for names that are gone.
 *   **Keys in addresses stay hidden.** A part of a path that looks like a key, such as the token in a webhook address, is shown as `…` and is not sent to the browser at all.
 
-**What it does not do yet.** For an address made outside DockFlare, the gate shows the door but cannot switch it or edit its list; change it at Cloudflare under Access. It also does not read Gateway policies, so a private network is shown as reachable from every enrolled device even where a Gateway network policy narrows that down.
+#### Changing What Was Made at Cloudflare
+
+**Moving an address behind another door.** Choose an address that was made at Cloudflare. Under *Who can reach …?* stand its door and the other doors that exist at Cloudflare. Pick one, read what the question says, and confirm. DockFlare then changes the Access application of that address at Cloudflare:
+
+*   An application with rules of its own gets a copy of the rules of the door you picked. The rule that stands there is rewritten in place, so there is never a moment without a rule. Rules for service tokens stay.
+*   An application whose rules are links to shared (reusable) policies is pointed at the shared policies of the door you picked. It only moves behind a door that is made of shared policies.
+*   An address without an application of its own, for example one that a wildcard application decides for, gets an application made for that one name. It takes over the settings and the service-token rules of the wildcard application, which keeps deciding for the other names.
+*   Where the sign-in methods are part of the door, the methods the application offers are changed with the rules, in an order that never lets in someone neither door lets in. Where no such order exists, DockFlare refuses the move and says so.
+
+Every other address of the same application moves with it, and the question names them.
+
+**Changing a list.** The rules of the chosen address are listed under its door. *Change the list* on a rule that lets people in opens its list: take people off, or add an e-mail address, or `@example.com` for everyone at a domain. Nothing is sent before *Save the list* and the question after it. Where other rules behind the same door read exactly the same, you choose between this rule only and all of them. A shared policy changes for every application that uses it, and the editor says how many those are, also when one is among the rules of a whole door. A policy DockFlare keeps for one of its own Access Groups is changed in the group, under *Access Policies*. The last entry of a rule cannot be taken off. Someone who was stopped for not being on a list can be put on it from the list of recent sign-ins with *Let in from now on*.
+
+**Undo.** The last change can be taken back with *Undo*: in the message after the change, in the panel of the address, and under *Tunnels and what needs a look*. It puts back what stood at Cloudflare before and removes an application DockFlare made for the change. Only the last change is kept. Undo is refused when anything about the application was changed at Cloudflare in the meantime, even its name, because putting the old state back could undo that as well.
+
+**What DockFlare leaves alone.** An address keeps its door, and says why, when its application has a rule that blocks people, has settings DockFlare does not know, mixes shared policies with rules of its own, is not a self-hosted application, or is a wildcard. The same goes for a name under a wildcard application that blocks people, has settings DockFlare does not know, or is of another kind. A part of an address without an application of its own cannot be moved either; move the name itself. The doors to pick from are the ones that exist at Cloudflare. DockFlare's own Access Groups, and no door at all, are not offered for such an address. Tunnels, DNS names and private networks are shown and not changed from here.
+
+**What to know before you rely on it.**
+
+*   Nothing is sent when the application was changed at Cloudflare after the page drew it. The page then shows the new state, and you can try again.
+*   After every change DockFlare reads the application again. If the address does not stand behind the door that was meant, or a setting changed that nobody asked for, the message says so.
+*   When Cloudflare does not answer, DockFlare looks up whether the change was made. If it cannot find out, the message says that it does not know.
+*   Someone who is signed in already may stay in until the session runs out. To end it at once, revoke the sessions at Cloudflare.
+*   Changes need `Account:Access: Apps and Policies:Write`, which DockFlare needs for its own rules anyway. With a token that may only read, the gate says so and changes nothing.
+
+**What it does not do yet.** It does not read Gateway policies, so a private network is shown as reachable from every enrolled device even where a Gateway network policy narrows that down.
 
 **Token permissions.** Tunnels, DNS records and Access applications are read with the permissions DockFlare needs anyway (`Account:Cloudflare Tunnel`, `Zone:DNS`, `Account:Access: Apps and Policies`). For the rest, read access is enough: `Account:Access: Service Tokens:Read` to name service tokens and see when they run out, `Account:Zero Trust:Read` for device profiles, `Zone:Workers Routes:Read` and `Account:Workers Scripts:Read` for names answered by a Worker. Each part the token may not read is named in *Tunnels and what needs a look*, and the picture is drawn without it. The account is read again every two minutes while the dashboard is open.
 
