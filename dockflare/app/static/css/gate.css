@@ -5,8 +5,11 @@
  * frame per check (middle), the containers (right). Everything is positioned
  * by gate.js; this file only says what things look like.
  *
- * Colour: amber is the one data colour (a path from the internet to a
- * container). Red and green are status only. Text never wears the data colour.
+ * Colour: there are two data colours, one per way in. Amber is a path from
+ * the internet to a container, teal one from the account's own devices. The
+ * pairs were checked with the colour-vision validator against both surfaces;
+ * what is teal is also named, by its source and in the legend. Red and green
+ * are status only. Text never wears a data colour.
  * Palette tokens (--df-*) come from shell.css; the gate adds a few of its own.
  */
 
@@ -34,6 +37,12 @@
     --g-bar: #C28A08;
     --g-dot: #FFE08A;
     --g-dot-glow: rgba(255, 214, 102, 0.8);
+    --g-dev: #0A9C86;
+    --g-dev-hot: #1FD1AB;
+    --g-dev-core: #06201B;
+    --g-dev-core-hot: #0A3A31;
+    --g-dev-plate: #19C3A0;
+    --g-dev-ink: #00231C;
     --g-tip-bg: var(--df-ink);
     --g-tip-ink: #0E1012;
     margin-bottom: 28px;
@@ -64,6 +73,10 @@ html[data-theme="light"] .gate {
     --g-bar: #C28A08;
     --g-dot: #7A4D00;
     --g-dot-glow: rgba(169, 108, 0, 0.5);
+    --g-dev: #1F9A82;
+    --g-dev-hot: #008A73;
+    --g-dev-core: #DDF4EE;
+    --g-dev-core-hot: #BFEADF;
     --g-tip-ink: #FFFFFF;
 }
 .gate *,
@@ -570,7 +583,108 @@ html[data-theme="light"] .gate {
 .g-also + .g-also { margin-top: 4px; }
 .g-doorbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 12px; }
 
+/* the account's own devices: the second way in */
+.g-path.dev .g-st { stroke: var(--g-dev); }
+.g-path.dev .g-core { stroke: var(--g-dev-core); }
+.g-path.dev.hot .g-st,
+.g-path.dev:hover .g-st { stroke: var(--g-dev-hot); }
+.g-path.dev.hot .g-core,
+.g-path.dev:hover .g-core { stroke: var(--g-dev-core-hot); }
+.g-node.dev,
+.g-wh.dev > i { background: var(--g-dev-hot); }
+.g-keys i.v { background: var(--g-dev); }
+.g-seg button i.dev,
+.g-status.dev i { background: var(--g-dev-hot); }
+.g-ctn.dev {
+    color: var(--g-dev-ink);
+    background:
+        linear-gradient(180deg, rgba(0, 45, 36, 0.3) 0 3px, transparent 3px calc(100% - 3px), rgba(0, 45, 36, 0.3) calc(100% - 3px)),
+        repeating-linear-gradient(90deg, rgba(0, 60, 48, 0.2) 0 1.5px, transparent 1.5px 6px),
+        var(--g-dev-plate);
+}
+.g-dv { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 24px; padding: 0 8px 0 26px; font-size: 13px; }
+.g-dv span { min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-dv small { flex: none; font-size: 12.5px; color: var(--df-mu); }
+.g-who.dev > .g-lnk { margin: 8px 8px 0 26px; font-size: 13px; }
+.g-ldev .g-btn { margin: 8px 8px 2px; }
+.g-chip.dev { gap: 8px; }
+.g-chip.dev i { flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--g-dev-hot); }
+.g-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* a private address, and the ranges a device profile needs */
+.g-adr code,
+.g-cidr code {
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: var(--df-sur2);
+    font: 500 13.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    overflow-wrap: anywhere;
+    user-select: all;
+}
+.g-adr.alt { margin-top: 4px; font-weight: 400; color: var(--df-mu); }
+.g-needs { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; max-width: 62ch; }
+.g-needs li { display: flex; align-items: flex-start; gap: 10px; }
+.g-needs li > i {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    margin-top: 1px;
+    border-radius: 50%;
+    font: 700 11px/1 'IBM Plex Sans', sans-serif;
+    font-style: normal;
+}
+.g-needs li.ok > i { background: var(--df-gn); color: var(--g-gn-ink); }
+.g-needs li.todo > i { background: var(--g-rdi); color: var(--g-rdi-ink); }
+.g-needs li.unknown > i { box-shadow: inset 0 0 0 1.5px var(--df-dim); color: var(--df-mu); }
+.g-needs li > div { min-width: 0; }
+.g-needs b { display: block; font-weight: 600; }
+.g-needs p { margin-top: 2px; font-size: 13px; color: var(--df-mu); }
+.g-cidr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.g-needs .g-cidr { margin-top: 6px; }
+.g-cidr span { min-width: 58px; }
+
+/* the devices panel */
+.g-devs,
+.g-reach,
+.g-share { margin: 0; padding: 0; list-style: none; }
+.g-devs { display: grid; gap: 2px; margin: 12px 0 16px; max-width: 60ch; }
+.g-devs li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 6px 0; border-top: 1px solid var(--df-ln); }
+.g-devs li:first-child { border-top: 0; }
+.g-devs b { font-weight: 600; }
+.g-devs small { font-size: 13px; color: var(--df-mu); }
+.g-dock .g-dr h3 + .g-reach,
+.g-dock .g-dr h3 + .first { margin-top: 0; }
+.g-dock .g-dr .g-reach + h3,
+.g-dock .g-dr .first + h3 { margin-top: 20px; }
+.g-reach { display: grid; gap: 4px; }
+.g-reach button {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    min-height: 54px;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: 9px;
+    background: none;
+    text-align: left;
+    cursor: pointer;
+}
+.g-reach button:hover { background: var(--df-hover); }
+.g-reach button > span:last-child { min-width: 0; }
+.g-reach b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-reach small { display: block; font-size: 13px; color: var(--df-mu); }
+.g-share { display: grid; gap: 6px; margin-top: 12px; }
+.g-share li { display: flex; align-items: center; gap: 12px; min-height: 48px; }
+.g-share .g-ctn { width: 132px; height: 32px; font-size: 12.5px; line-height: 32px; }
+.g-share small { flex: 1; min-width: 0; font-size: 13px; color: var(--df-mu); }
+.g-share .g-btn { min-height: 40px; }
+.g-share + .g-lnk { margin-top: 10px; }
+
 @media (max-width: 480px) {
+    .g-share .g-ctn { width: 104px; }
     .g-list .g-ctn { width: 92px; font-size: 12px; letter-spacing: 0.04em; }
     .g-list .g-ctn.long { font-size: 11px; letter-spacing: 0.01em; }
     .g-list .g-row { gap: 10px; padding-left: 6px; padding-right: 6px; }
