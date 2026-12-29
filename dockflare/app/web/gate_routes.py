@@ -31,7 +31,7 @@ from flask_wtf.csrf import generate_csrf
 
 import app as app_module
 from app import config, cloudflared_agent_state, publish_state_event, tunnel_state
-from app.core import access_log, device_door, private_access, warp_status
+from app.core import access_log, account_inventory, device_door, private_access, warp_status
 from app.core.access_manager import handle_access_policy_from_labels
 from app.core.access_policy_rules import effective_access_policies
 from app.core.gate_overview import build_overview
@@ -136,6 +136,7 @@ def build_gate_payload(live=True, tz_offset_minutes=0):
         rules, groups, agents=agents, idps=idps, container_names=container_names,
         sign_ins=sign_ins, zone_defaults=zone_defaults, tz_offset_minutes=tz_offset_minutes,
         warp=warp_status.get_status(cached_only=not live), private=private,
+        account=account_inventory.get_inventory(cached_only=not live),
     )
     overview["unshared"] = unshared
     overview["tunnel"] = tunnel_summary()
