@@ -1,0 +1,80 @@
+# Trying DockFlare's web UI without Docker or Cloudflare
+
+Everything in this folder is for development. None of it is part of the image: the Dockerfile copies `dockflare/app` only.
+
+The tests and the preview run DockFlare's real web application on sample data. Docker and Cloudflare are replaced by stand-ins inside the same process (`sample.py`). Nothing leaves the machine, every button can be pressed, and the files DockFlare writes go to a temporary folder that is removed again.
+
+## Setup
+
+Python 3.13, as in the image:
+
+```bash
+python -m venv .venv
+. .venv/bin/activate
+pip install -r dockflare/requirements.txt
+```
+
+All commands below are run from the root of the repository.
+
+## Tests
+
+```bash
+python -m unittest discover -s dockflare/dev -p "test_*.py"
+```
+
+| File | What it covers |
+| --- | --- |
+| `test_gate.py` | The model behind the gate view (`app/core/gate_overview.py`) and the reader of Cloudflare's sign-in log (`app/core/access_log.py`), on small hand-made inputs. |
+| `test_gate_routes.py` | The same through DockFlare's own routes: what the dashboard is sent, which requests a door switch sends to Cloudflare, and what is left behind when Cloudflare refuses. Also that the dashboard, the sign-in page and the other pages render. |
+
+## Preview
+
+```bash
+python dockflare/dev/preview.py                    # http://127.0.0.1:5055
+python dockflare/dev/preview.py doors --port 8000
+```
+
+It listens on this machine only.
+
+| Scenario | What it shows |
+| --- | --- |
+| `full` | Seven addresses behind the common kinds of door, with a day of sign-ins. |
+| `doors` | One address for every kind of door and every remark the gate can show. |
+| `nolog` | Like `full`, but the API token may not read the sign-in log. |
+| `empty` | Nothing is published yet. |
+| `big` | Like `full`, with fourteen more addresses. |
+| `hostile` | Like `full`, with names and addresses that try to inject markup. |
+| `login` | Like `full`, with the sign-in page in front. Sign in with `admin` and `preview`. |
+| `setup` | A fresh install: the setup wizard. |
+
+While the preview runs, three addresses help with trying things out:
+
+| Address | What it does |
+| --- | --- |
+| `/__sample/load/<scenario>` | Switches scenario without a restart. |
+| `/__sample/requests` | Lists what Cloudflare would have been asked so far. |
+| `/__sample/fail-writes/1` | Makes every change at Cloudflare fail. `0` turns it off again. |
+
+The wizard's last button works: it writes the configuration to the temporary folder and leads on to the sign-in page. It also starts DockFlare's background work, which the stand-ins are not made for, so the terminal fills with errors from the Docker listener. Restart the preview when you are done with the wizard.
+
+## Browser check
+
+`browser_check.js` opens a running preview in Chromium and tries what the tests above cannot see: that every scenario draws on a wide and on a phone-sized screen without script errors, that names stay text, that nothing is wider than the screen, that a door can be switched and a refused switch is explained, that the gate can be used from the keyboard, that the sign-in page and its animation work, and that the setup wizard works up to its last page.
+
+It needs Playwright, which is not one of DockFlare's dependencies:
+
+```bash
+npm install --no-save playwright
+npx playwright install chromium
+
+python dockflare/dev/preview.py &
+node dockflare/dev/browser_check.js                 # add --shots <folder> to keep a picture of every page
+```
+
+The check switches the preview from scenario to scenario, so do not use that preview for anything else while it runs.
+
+## What this does not show
+
+The stand-in for Cloudflare answers the way DockFlare's code expects it to. That is not proof of how Cloudflare itself answers. A change to what DockFlare asks of Cloudflare still has to be tried against a real account.
+
+Only Docker and Cloudflare have stand-ins. There is no Redis, so the stream that pushes changes to open pages is off and the browser's console says so; the gate still asks again by itself once a minute. E-mail is not set up, so the e-mail page looks as it does on an install without e-mail and its figures do not load.
