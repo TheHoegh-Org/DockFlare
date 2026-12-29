@@ -26,6 +26,9 @@
              data-access-url="{{ url_for('gate.set_service_door') }}"
              data-policies-url="{{ url_for('web.access_policies_page') }}"
              data-private-url="{{ url_for('gate.set_private_access') }}"
+             data-account-door-url="{{ url_for('gate.set_account_door') }}"
+             data-account-list-url="{{ url_for('gate.set_account_list') }}"
+             data-account-undo-url="{{ url_for('gate.undo_account_change') }}"
              data-csrf="{{ csrf_token() }}">
         <div class="g-hd">
             <div class="g-hd-text">

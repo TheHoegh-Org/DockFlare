@@ -34,7 +34,10 @@
         overview: root.getAttribute('data-overview-url'),
         access: root.getAttribute('data-access-url'),
         policies: root.getAttribute('data-policies-url'),
-        priv: root.getAttribute('data-private-url')
+        priv: root.getAttribute('data-private-url'),
+        accDoor: root.getAttribute('data-account-door-url'),
+        accList: root.getAttribute('data-account-list-url'),
+        accUndo: root.getAttribute('data-account-undo-url')
     };
     var csrf = root.getAttribute('data-csrf') || '';
     var labelName = 'dockflare.enable=true';
@@ -50,7 +53,8 @@
         chk: null,          // the check frame that was clicked: { door, key }
         q: '',              // the filter text
         busy: false,        // a door change is on its way to Cloudflare
-        notice: null,       // { text, bad } or { changed: service id }
+        notice: null,       // { text, bad, undo: change id } or { changed: service id }
+        edit: null,         // the list being changed: { service, rule, stamp, add: [], remove: [], scope, text, bad }
         seen: null,         // sign-ins already shown, by key
         paths: {},          // the drawn path of every service, for the travelling dots
         mode: 'flow', width: 0, online: true, fetching: false, again: false, lastFetch: 0
@@ -139,13 +143,85 @@
         if (state.chk && !state.doors[state.chk.door]) state.chk = null;
         if (state.pane === 'devices' && !model.warp) state.pane = null;
         if (state.pane === 'account' && !model.account) state.pane = null;
+        checkEdit();
     }
     // ---------- what was made at Cloudflare, outside DockFlare ----------
     function acct() { return (state.model && state.model.account) || null; }
+    // A list that is being changed is given up when its rules changed at Cloudflare meanwhile.
+    function checkEdit() {
+        var e = state.edit;
+        if (!e) return;
+        var s = state.byId[e.service], rule = s ? (s.rules || [])[e.rule] : null;
+        if (s && rule && rule.people && control(s).stamp === e.stamp) return;
+        state.edit = null;
+        // What a change that was just sent has to say stays: it knows more than this does.
+        if (!state.busy && !(state.notice && state.notice.keep)) state.notice = { text: T('ed_moved'), bad: true };
+    }
     function isAccount(s) { return s.source === 'cloudflare' && s.kind === 'public'; }
     // A private network the account's devices are carried to.
     function isNetwork(s) { return s.kind === 'network'; }
     function madeAtCloudflare(d) { return !!d && d.source === 'cloudflare'; }
+    // What the gate can do about an address that was made at Cloudflare.
+    function control(s) {
+        return (s && s.control) || { mode: '', why: 'unread', form: '', lists: false, stamp: '', shares: [] };
+    }
+    // The last change the gate made at Cloudflare, while it can still be taken back.
+    function lastChange() { var a = acct(); return a && a.status === 'ok' ? a.change || null : null; }
+    // The doors such an address can be moved behind: the other ones made at Cloudflare whose rules can be copied.
+    function targetDoors(s) {
+        return state.model.doors.filter(function (d) { return madeAtCloudflare(d) && d.copy && d.id !== s.door; });
+    }
+    function doorMark(d) {
+        return fromDevices(d) ? 'dev' : d.kind === 'auth' ? 'auth' : (d.kind === 'open' || d.kind === 'public') ? 'open' : '';
+    }
+    // Who gets through a door, in one sentence. Empty where its rules do not boil down to one.
+    function doorWho(d) {
+        if (d.kind === 'public') return T('ctl_confirm_public');
+        if (d.kind === 'networks') return T('ctl_confirm_networks');
+        var list = (d.checks || {}).list;
+        if (!list || d.varies || d.kind !== 'auth') return '';
+        if (list.everyone) return T(fromDevices(d) ? 'ctl_confirm_devices' : 'ctl_confirm_everyone');
+        var entries = listEntries(list), shown = entries.slice(0, 6);
+        if (!entries.length) return '';
+        return entries.length > shown.length ? T('ctl_confirm_who_more', { who: shown.join(', '), n: entries.length - shown.length })
+            : TN('ctl_confirm_who', entries.length, { who: joinNames(shown) });
+    }
+    // One entry of a list the way it is written: an e-mail address, or @domain for everyone there.
+    function whoOf(term) { return term.t === 'domain' ? '@' + term.v : term.v; }
+    function isPerson(term) { return term.t === 'email' || term.t === 'domain'; }
+    function whoText(who) { return who.charAt(0) === '@' ? T('list_domain', { domain: who.slice(1) }) : who; }
+    function readPerson(text) {
+        var v = String(text || '').trim().toLowerCase();
+        if (!v || v.length > 254) return '';
+        if (/^@[a-z0-9]([a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$/.test(v)) return v;
+        if (/^[^@\s,;<>()"']+@[a-z0-9]([a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$/.test(v)) return v;
+        return '';
+    }
+    function changeText(c) {
+        var text;
+        if (c.kind === 'door') {
+            var d = c.door ? state.doors[c.door] : null;
+            text = d ? T('chg_door', { address: c.address, door: doorName(d) }) : T('chg_door_unknown', { address: c.address });
+            if (c.made) text += ' ' + T('chg_made');
+        } else {
+            var bits = [];
+            if ((c.added || []).length) bits.push(T('chg_added', { who: joinNames(c.added.map(whoText)) }));
+            if ((c.removed || []).length) bits.push(T('chg_removed', { who: joinNames(c.removed.map(whoText)) }));
+            text = T('chg_list', { address: c.address, what: bits.join('; ') });
+            if (c.rules > 1) text += ' ' + T('chg_rules', { n: c.rules });
+        }
+        if (c.partial) text += ' ' + T('chg_partial');
+        return text;
+    }
+    function changeHtml(c, fid) {
+        var minutes = Math.round((Date.now() - new Date(c.at).getTime()) / 60000);
+        var when = !(minutes >= 0) ? '' : minutes < 2 ? T('chg_when_now') : T('chg_when', { time: ago(c.at, true) });
+        // Something about it was changed at Cloudflare since: taking it back would undo that as well.
+        if (c.stale) return '<p class="g-say g-chg"><span>' + esc((when ? when + ' ' : '') + changeText(c) + ' ' + T('chg_stale')) + '</span></p>';
+        return '<p class="g-say g-chg"><span>' + esc((when ? when + ' ' : '') + changeText(c)) + '</span> ' +
+            '<button type="button" class="g-lnk" data-act="acc-undo" data-change="' + esc(c.id) + '" data-fid="' + fid + '"' +
+            (state.busy ? ' disabled' : '') + '>' + esc(T('undo')) + '</button></p>';
+    }
     function listEntries(list) {
         return (list.emails || []).concat((list.domains || []).map(function (dom) { return T('list_domain', { domain: dom }); }));
     }
@@ -324,6 +400,11 @@
     function noticeText() {
         var n = state.notice;
         if (!n) return '';
+        if (n.moved) {
+            var ms = state.byId[n.moved], md = ms ? state.doors[ms.door] : null;
+            if (!ms || !md) return '';
+            return T('changed_door', { name: ms.tag, door: doorName(md) }) + (n.more ? ' ' + n.more : '');
+        }
         if (!n.changed) return n.text;
         var s = state.byId[n.changed], d = s ? state.doors[s.door] : null;
         if (!s || !d) return '';
@@ -419,7 +500,7 @@
             '<span class="g-vn">' + esc(who) + '</span><span class="g-vt">' + esc(fmtTime(v.at)) + '</span>' +
             '<span class="g-vl">' + esc(line) + '</span>' +
             (why ? '<span class="g-vw">' + esc(why) + '</span>' : '') +
-            (v.can_add ? '<button type="button" class="g-lnk" data-act="add" data-door="' + esc(v.door) + '" data-email="' + esc(v.who) + '" data-fid="add:' + esc(v.key) + '">' + esc(T('let_in')) + '</button>' : '') +
+            (v.can_add ? '<button type="button" class="g-lnk" data-act="add" data-door="' + esc(v.door) + '" data-service="' + esc(v.service) + '" data-email="' + esc(v.who) + '" data-fid="add:' + esc(v.key) + '">' + esc(T('let_in')) + '</button>' : '') +
             '</div>';
         return { html: html, h: h };
     }
@@ -514,7 +595,11 @@
         }
         var notice = noticeText();
         if (notice) {
-            html += '<p class="' + (state.notice.bad ? 'g-warn' : 'g-note') + '" role="status"><i aria-hidden="true">' + (state.notice.bad ? '!' : '✓') + '</i><span>' + esc(notice) + '</span></p>';
+            // Undo is only offered while this is still the last change that was made here.
+            var last = lastChange(), undo = state.notice.undo && last && last.id === state.notice.undo && !last.stale;
+            html += '<p class="' + (state.notice.bad ? 'g-warn' : 'g-note') + '" role="status" data-g="notice"><i aria-hidden="true">' + (state.notice.bad ? '!' : '✓') + '</i><span>' + esc(notice) +
+                (undo ? ' <button type="button" class="g-lnk" data-act="acc-undo" data-change="' + esc(last.id) + '" data-fid="note-undo"' + (state.busy ? ' disabled' : '') + '>' + esc(T('undo')) + '</button>' : '') +
+                '</span></p>';
         }
         el.lead.innerHTML = html;
 
@@ -1066,7 +1151,7 @@
             if (asks) h += '<ol class="g-steps">' + steps + '</ol>';
             also.forEach(function (text) { h += '<p class="g-also">' + esc(text) + '</p>'; });
             if (madeAtCloudflare(fd)) {
-                if (fd.kind !== 'custom') h += '<p class="g-also">' + esc(T('door_cf_made')) + '</p>';
+                if (fd.kind !== 'custom') h += '<p class="g-also">' + esc(T(more ? 'door_cf_made_here' : 'door_cf_made')) + '</p>';
             } else if (fd.kind === 'auth' || fd.kind === 'public') {
                 h += '<div class="g-doorbar">';
                 if (fd.editable) h += '<button type="button" class="g-btn quiet" data-act="edit" data-door="' + esc(fd.id) + '" data-fid="edit-door">' + esc(T('edit_door')) + '</button>';
@@ -1099,8 +1184,10 @@
         var rules = s.rules || [];
         if (!rules.length) return '';
         var known = { allow: 1, bypass: 1, deny: 1, non_identity: 1 };
+        var e = state.edit && state.edit.service === s.id ? state.edit : null;
         var h = '<h3 class="g-rh">' + esc(TN('rules_title', rules.length, { name: s.app ? s.app.name : s.address })) + '</h3><ol class="g-rules">';
         rules.forEach(function (rule) {
+            var open = e && e.rule === rule.i;
             var any = function (terms) { return terms.map(termText).join(' ' + T('rule_or') + ' '); };
             var all = function (terms) { return terms.map(termText).join(' ' + T('rule_and') + ' '); };
             var line = rule.include.length ? any(rule.include) : T('rule_nobody');
@@ -1108,9 +1195,63 @@
             if (rule.exclude.length) line += ', ' + T('rule_exclude') + ' ' + any(rule.exclude);
             h += '<li class="' + (known[rule.decision] ? rule.decision : 'other') + '"><b>' + esc(T('rule_' + (known[rule.decision] ? rule.decision : 'other'))) + '</b>' +
                 '<span>' + esc(line) + '</span>' +
-                (rule.name ? '<small>' + esc(rule.name) + (rule.shared ? ' · ' + esc(T('rule_shared')) : '') + '</small>' : '') + '</li>';
+                (rule.name ? '<small>' + esc(rule.name) + (rule.shared ? ' · ' + esc(T('rule_shared')) : '') + '</small>' : '') +
+                (rule.kept ? '<small data-g="kept">' + esc(T('rule_kept', { group: rule.kept })) + '</small>' : '') +
+                (open ? editorHtml(s, rule, e)
+                    : rule.people ? '<button type="button" class="g-lnk g-edit" data-act="acc-edit" data-rule="' + rule.i + '" data-fid="edit:' + rule.i + '"' +
+                        (state.busy ? ' disabled' : '') + '>' + esc(T('ed_open')) + '</button>' : '') +
+                '</li>';
         });
         return h + '</ol>';
+    }
+    // Who else a change of this rule reaches: said in the editor, and once more before it is sent.
+    function reachNotes(s, rule) {
+        var notes = [], c = control(s);
+        if (rule.shared && rule.used > 1) notes.push(T('ed_shared', { n: rule.used }));
+        else if (!rule.shared && s.app && s.app.wildcard) notes.push(T('ed_wild', { address: s.app.address }));
+        else if (!rule.shared && c.shares.length) notes.push(TN('ed_shares', c.shares.length, { names: joinNames(c.shares) }));
+        return notes;
+    }
+    // The list of one rule, open for changes. Nothing is sent before "Save the list".
+    function editorHtml(s, rule, e) {
+        var d = state.doors[s.door], off = state.busy ? ' disabled' : '';
+        var people = rule.include.filter(isPerson).map(whoOf);
+        var others = rule.include.filter(function (term) { return !isPerson(term); });
+        var h = '<div class="g-ed" role="group" aria-label="' + esc(rule.name ? T('ed_title', { name: rule.name }) : T('ed_title_unnamed')) + '"><div class="g-chips">';
+        people.forEach(function (who) {
+            var gone = e.remove.indexOf(who) !== -1;
+            h += '<span class="g-chip g-pc' + (gone ? ' gone' : '') + '" title="' + esc(who) + '"><span>' + esc(whoText(who)) + '</span>' +
+                (gone ? '<small>' + esc(T('ed_gone')) + '</small>' : '') +
+                '<button type="button" data-act="' + (gone ? 'acc-keep' : 'acc-drop') + '" data-who="' + esc(who) + '" data-fid="pc:' + esc(who) + '"' + off +
+                ' aria-label="' + esc(T(gone ? 'ed_keep' : 'ed_drop', { who: whoText(who) })) + '">' + (gone ? '↺' : '×') + '</button></span>';
+        });
+        e.add.forEach(function (who) {
+            h += '<span class="g-chip g-pc new" title="' + esc(who) + '"><span>' + esc(whoText(who)) + '</span><small>' + esc(T('ed_new')) + '</small>' +
+                '<button type="button" data-act="acc-unadd" data-who="' + esc(who) + '" data-fid="pc:' + esc(who) + '"' + off +
+                ' aria-label="' + esc(T('ed_unadd', { who: whoText(who) })) + '">×</button></span>';
+        });
+        h += '</div>';
+        if (others.length) h += '<p class="g-also">' + esc(T('ed_others', { terms: others.map(termText).join(' ' + T('rule_or') + ' ') })) + '</p>';
+        h += '<div class="g-edin"><input type="text" data-g="who" data-fid="ed-who" value="' + esc(e.text) + '" inputmode="email" autocomplete="off" autocapitalize="none"' +
+            ' autocorrect="off" spellcheck="false" maxlength="600" placeholder="' + esc(T('ed_input')) + '" aria-label="' + esc(T('ed_input_label')) + '"' + off + '>' +
+            '<button type="button" class="g-btn quiet" data-act="acc-plus" data-fid="ed-plus"' + off + '>' + esc(T('ed_add')) + '</button></div>';
+        if (e.bad) h += '<p class="g-say bad" role="alert">' + esc(e.bad) + '</p>';
+        if (rule.twins > 0) {
+            var pick = function (value, text) {
+                return '<label><input type="radio" name="g-scope" value="' + value + '" data-fid="scope:' + value + '"' + (e.scope === value ? ' checked' : '') + off + '>' +
+                    '<span>' + esc(text) + '</span></label>';
+            };
+            h += '<fieldset class="g-scope"><legend>' + esc(T('ed_scope')) + '</legend>' + pick('address', T('ed_scope_address')) +
+                pick('door', TN('ed_scope_door', rule.twins, { door: doorName(d) })) +
+                (rule.twins_out > 0 ? '<p class="g-also" data-g="reach">' + esc(TN('ed_out', rule.twins_out)) + '</p>' : '') + '</fieldset>';
+        }
+        reachNotes(s, rule).forEach(function (text) { h += '<p class="g-also">' + esc(text) + '</p>'; });
+        // A rule has to name someone: the last one stays.
+        var left = people.length - e.remove.length + e.add.length + others.length;
+        if (!left) h += '<p class="g-say bad">' + esc(T('ed_last')) + '</p>';
+        var changed = e.add.length || e.remove.length || e.text.trim();
+        return h + '<div class="g-doorbar"><button type="button" class="g-btn" data-act="acc-save" data-fid="ed-save"' + (state.busy || !changed || !left ? ' disabled' : '') + '>' +
+            esc(T('ed_save')) + '</button><button type="button" class="g-btn quiet" data-act="acc-cancel" data-fid="ed-cancel"' + off + '>' + esc(T('ed_cancel')) + '</button></div></div>';
     }
     function tunnelFact(v) {
         if (v.kind === 'worker') return T('fact_worker', { name: v.name });
@@ -1146,11 +1287,22 @@
         facts.push([T('fact_app'), s.app ? s.app.name + (s.app.wildcard ? ' (' + s.app.address + ')' : '') : T('fact_app_none')]);
         h += '<dl class="g-facts">' + facts.map(function (f) { return '<div><dt>' + esc(f[0]) + '</dt><dd>' + esc(f[1]) + '</dd></div>'; }).join('') + '</dl>';
 
+        var c = control(s), targets = c.mode ? targetDoors(s) : [], linkedOnly = false;
         var title = T('dock_who_can', { name: s.tag });
         h += '<h3>' + esc(title) + '</h3><div class="g-seg" role="group" aria-label="' + esc(title) + '">' +
-            '<button type="button" class="on" disabled aria-pressed="true"><i class="' + (fromDevices(d) ? 'dev' : d.kind === 'auth' ? 'auth' : (d.kind === 'open' || d.kind === 'public') ? 'open' : '') + '" aria-hidden="true"></i><span>' + esc(doorName(d)) + '</span></button></div>';
+            '<button type="button" class="on" disabled aria-pressed="true"><i class="' + doorMark(d) + '" aria-hidden="true"></i><span>' + esc(doorName(d)) + '</span></button>';
+        targets.forEach(function (t) {
+            // An application whose rules are links to shared ones only takes a door that is made of shared rules.
+            var linked = c.form === 'reusable' && t.copy !== 'reusable';
+            if (linked) linkedOnly = true;
+            h += '<button type="button" data-act="acc-door" data-door="' + esc(t.id) + '" data-fid="to:' + esc(t.id) + '" aria-pressed="false"' +
+                (state.busy || linked ? ' disabled' : '') + ' title="' + esc(linked ? T('ctl_shared_only') : describeDoor(t)) + '">' +
+                '<i class="' + doorMark(t) + '" aria-hidden="true"></i><span>' + esc(doorName(t)) + '</span></button>';
+        });
+        h += '</div>';
 
         var say = [];
+        if (state.busy) say.push({ text: T('ctl_asking') });
         if (s.state === 'down') say.push({ text: T('say_cf_down'), bad: true });
         else if (s.state === 'gone') say.push({ text: T('say_cf_gone'), bad: true });
         else if (s.state === 'no_rule') say.push({ text: T('say_cf_no_rule'), bad: true });
@@ -1170,8 +1322,17 @@
         if (s.any_token) say.push({ text: T('say_key_any') });
         if (s.guarded && d.kind !== 'open') say.push({ text: T('say_guarded') });
         if (d.kind === 'auth' && sessionText(s.session)) say.push({ text: T('also_session', { time: sessionText(s.session) }) });
-        say.push({ text: T('say_cf') });
+        if (!c.mode) say.push({ text: fixedText(c.why, s) });
+        else if (!targets.length) say.push({ text: T('ctl_alone') });
+        else if (c.mode === 'new') say.push({ text: T('ctl_new', { host: s.hostname }) });
+        else {
+            say.push({ text: T('ctl_own', { app: s.app ? s.app.name : s.address }) });
+            if (c.shares.length) say.push({ text: TN('ctl_shares', c.shares.length, { names: joinNames(c.shares) }) });
+            if (linkedOnly) say.push({ text: T('ctl_shared_only') });
+        }
         say.forEach(function (line) { h += '<p class="g-say' + (line.bad ? ' bad' : '') + '">' + esc(line.text) + '</p>'; });
+        var last = lastChange();
+        if (last && last.service === s.id) h += changeHtml(last, 'undo-here');
 
         if (s.paths && s.paths.length) {
             h += '<h3>' + esc(T('paths_title')) + '</h3><ul class="g-reach">' + s.paths.map(function (part) {
@@ -1212,6 +1373,9 @@
             '<h2 tabindex="-1" data-fid="pane-title">' + esc(T('acc_title')) + '</h2>' +
             '<p class="g-status' + (up === a.tunnels.length ? '' : ' off') + '"><i aria-hidden="true"></i>' + esc(TN('acc_line', a.tunnels.length, { up: up })) + '</p></div>';
         h += '<p class="g-say">' + esc(T('acc_about')) + '</p>';
+
+        var last = lastChange();
+        if (last) h += '<h3>' + esc(T('chg_title')) + '</h3>' + changeHtml(last, 'undo-pane');
 
         var found = findings();
         h += '<h3>' + esc(T('acc_look_title')) + '</h3>';
@@ -1447,11 +1611,16 @@
     function keepFocus(render) {
         var active = document.activeElement;
         var fid = active && active !== el.find && root.contains(active) ? active.getAttribute('data-fid') : null;
+        var caret = fid && active.tagName === 'INPUT' && active.type === 'text' ? [active.selectionStart, active.selectionEnd] : null;
         render();
         if (!fid) return;
         var all = root.querySelectorAll('[data-fid]');
         for (var i = 0; i < all.length; i++) {
-            if (all[i].getAttribute('data-fid') === fid) { all[i].focus({ preventScroll: true }); break; }
+            if (all[i].getAttribute('data-fid') === fid) {
+                all[i].focus({ preventScroll: true });
+                if (caret && all[i].setSelectionRange) { try { all[i].setSelectionRange(caret[0], caret[1]); } catch (e) { /* the caret goes to the end */ } }
+                break;
+            }
         }
     }
 
@@ -1508,7 +1677,7 @@
             })
             .catch(function () {
                 state.online = false;
-                renderLead();
+                keepFocus(function () { renderLead(); renderDock(); });
             })
             .then(function () {
                 state.fetching = false;
@@ -1558,6 +1727,159 @@
                     keepFocus(function () { renderLead(); renderDock(); });
                     fetchLive();
                 });
+        });
+    }
+
+    // ---------- changing what was made at Cloudflare ----------
+    // Why the door of an address is not changed from here.
+    function fixedText(why, s) {
+        var fixed = { unread: 1, wildcard: 1, path: 1, kind: 1, settings: 1, mixed: 1, blocks: 1, over_kind: 1, over_settings: 1, over_blocks: 1 };
+        return T('ctl_fixed_' + (fixed[why] ? why : 'other'), { address: s && s.app ? s.app.address : '' });
+    }
+    function refusalText(result, undoing, s) {
+        var code = result.error || '', text;
+        var known = { changed: 1, same: 1, door_fixed: 1, door_gone: 1, nothing: 1, no_list: 1, busy: 1, not_ready: 1, bad_person: 1, too_many: 1,
+            forbidden: 1, cloudflare: 1, unreadable: 1, not_found: 1, network: 1, methods: 1, kept: 1, unanswered: 1, fault: 1 };
+        if (code === 'session' || code === 'expired') text = T('err_' + code);
+        else if (code === 'fixed') text = fixedText(result.why, s);
+        else if (code === 'shared_only') text = T('ctl_shared_only');
+        else if (code === 'last_one') text = T('ed_last');
+        else if (undoing && (code === 'nothing' || code === 'changed')) text = T('err_undo_' + code);
+        else text = T('err_ctl_' + (known[code] ? code : 'generic'));
+        // Cloudflare stopped part of the way: say how far it got, and whether the next step is known not to be made.
+        if (result.partial) {
+            text = T(undoing ? 'err_undo_partial' : 'err_ctl_partial', { done: result.done, of: result.of });
+            if (code === 'unanswered') text += ' ' + T('err_ctl_unanswered_step');
+        }
+        return text;
+    }
+    // Send one change and show how it went. done(result) gives the notice for a change that was made.
+    function sendChange(url, body, done, undoing, s) {
+        state.busy = true;
+        state.notice = null;
+        keepFocus(function () { renderLead(); renderDock(); });
+        fetch(url, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRFToken': csrf },
+            body: JSON.stringify(body)
+        })
+            .then(function (response) {
+                var type = response.headers.get('content-type') || '';
+                // Not an answer of the gate's own: the page token ran out, DockFlare failed, or the session ended.
+                if (type.indexOf('json') === -1) return { success: false, error: response.status === 400 ? 'expired' : response.status >= 500 ? 'fault' : 'session' };
+                return response.json();
+            })
+            .catch(function () { return { success: false, error: 'network' }; })
+            .then(function (result) {
+                result = result || {};
+                state.busy = false;
+                if (result.success) {
+                    // The page stays as it is until the picture holds the change: then both are drawn together.
+                    state.notice = done(result);
+                } else {
+                    // After these, something may stand at Cloudflare that this page did not draw: a list that
+                    // is open is closed, and what is said here is not replaced when the picture comes.
+                    var unsure = !!(result.partial || { network: 1, unanswered: 1, fault: 1 }[result.error]);
+                    if (unsure) state.edit = null;
+                    state.notice = { text: refusalText(result, undoing, s), bad: true, keep: unsure, undo: result.partial && !undoing ? result.change : null };
+                    keepFocus(function () { renderLead(); renderDock(); });
+                }
+                fetchLive();
+            });
+    }
+    function moveAddress(s, target) {
+        var c = control(s), d = state.doors[s.door], app = s.app ? s.app.name : s.address;
+        var lines = [T('confirm_to_door', { address: s.address, door: doorName(target) }) + (doorWho(target) ? ' ' + doorWho(target) : '')];
+        if (c.mode === 'new') {
+            lines.push(T('ctl_confirm_new', { host: s.hostname }) + (s.app && s.app.wildcard ? ' ' + T('ctl_confirm_new_wild', { address: s.app.address }) : ''));
+        } else {
+            lines.push(T(c.form === 'reusable' ? 'ctl_confirm_link' : 'ctl_confirm_own', { app: app }) +
+                (c.shares.length ? ' ' + TN('ctl_shares', c.shares.length, { names: joinNames(c.shares) }) : ''));
+        }
+        if (d && (d.kind === 'open' || d.kind === 'public') && target.kind !== 'public') lines.push(T('ctl_session_note'));
+        else if (d && d.kind === 'auth') lines.push(T('ctl_session_note'));
+        lines.push(T('ctl_confirm_undo'));
+        window.dfConfirm(lines.join('\n\n'), T('confirm_title', { name: s.tag })).then(function (yes) {
+            if (!yes) return;
+            state.edit = null;
+            sendChange(urls.accDoor, { service: s.id, door: target.id, stamp: c.stamp }, function (result) {
+                var more = [];
+                if (result.made) more.push(T('chg_made'));
+                if ((result.side || []).length) more.push(T('ctl_side', { names: result.side.join(', ') }));
+                if (!result.verified) return { text: [T('ctl_unverified', { address: s.address })].concat(more).join(' '), bad: true, undo: result.change };
+                return { moved: s.id, more: more.join(' '), undo: result.change };
+            }, false, s);
+        });
+    }
+    function editedRule() {
+        var e = state.edit, s = e ? state.byId[e.service] : null, rule = s ? (s.rules || [])[e.rule] : null;
+        return rule && rule.people ? { e: e, s: s, rule: rule } : null;
+    }
+    function openList(s, index, email) {
+        var rule = (s.rules || [])[index];
+        if (!rule || !rule.people || state.busy) return;
+        state.edit = { service: s.id, rule: rule.i, stamp: control(s).stamp, add: [], remove: [], scope: 'address', text: '', bad: '' };
+        var who = readPerson(email);
+        if (who && rule.include.filter(isPerson).map(whoOf).indexOf(who) === -1) state.edit.add.push(who);
+        state.notice = null;
+    }
+    // Take what stands in the box onto the list. Several can be given at once, with commas or spaces between.
+    function addPeople() {
+        var now = editedRule();
+        if (!now) return false;
+        var e = now.e, box = el.dock.querySelector('[data-g="who"]');
+        if (box) e.text = box.value;
+        var have = now.rule.include.filter(isPerson).map(whoOf), rest = [];
+        e.bad = '';
+        e.text.split(/[\s,;]+/).filter(Boolean).forEach(function (text) {
+            var who = readPerson(text), at = who ? e.remove.indexOf(who) : -1;
+            if (!who) rest.push(text);
+            else if (at !== -1) e.remove.splice(at, 1);
+            else if (have.indexOf(who) !== -1 || e.add.indexOf(who) !== -1) e.bad = T('ed_twice', { who: whoText(who) });
+            else if (e.add.length + e.remove.length >= 20) { rest.push(text); e.bad = T('err_ctl_too_many'); }
+            else e.add.push(who);
+        });
+        if (rest.length && !e.bad) e.bad = T('ed_bad', { text: rest[0] });
+        e.text = rest.join(' ');
+        return !e.bad;
+    }
+    function saveList() {
+        var now = editedRule();
+        if (!now || state.busy) return;
+        var e = now.e, s = now.s, rule = now.rule;
+        // What still stands in the box counts: nobody is left out because "Add" was not pressed.
+        if (!addPeople() || (!e.add.length && !e.remove.length)) { keepFocus(renderDock); return; }
+        var wide = rule.twins > 0 && e.scope === 'door', lines = [];
+        if (e.add.length) lines.push(TN('ed_confirm_add', e.add.length, { who: joinNames(e.add.map(whoText)) }));
+        if (e.remove.length) lines.push(TN('ed_confirm_remove', e.remove.length, { who: joinNames(e.remove.map(whoText)) }));
+        if (wide) lines.push(TN('ed_confirm_door', rule.twins, { door: doorName(state.doors[s.door]) }) +
+            (rule.twins_out > 0 ? ' ' + TN('ed_out', rule.twins_out) : ''));
+        lines = lines.concat(reachNotes(s, rule));
+        if (e.remove.length) lines.push(T('ctl_session_note'));
+        lines.push(T('ctl_confirm_undo'));
+        window.dfConfirm(lines.join('\n\n'), T('ed_confirm_title', { name: s.tag })).then(function (yes) {
+            if (!yes || state.edit !== e) return;
+            sendChange(urls.accList, { service: s.id, stamp: control(s).stamp, rule: rule.i, add: e.add, remove: e.remove, scope: wide ? 'door' : 'address' }, function (result) {
+                state.edit = null;
+                var text = T(result.verified ? 'ed_done' : 'ed_unverified', { name: s.tag });
+                if (result.rules > 1) text += ' ' + T('chg_rules', { n: result.rules });
+                return { text: text, bad: !result.verified, undo: result.change };
+            }, false, s);
+        });
+    }
+    function undoChange(id) {
+        var last = lastChange();
+        if (!last || last.id !== id || last.stale || state.busy) return;
+        var lines = [changeText(last), T(last.made ? 'undo_confirm_made' : 'undo_confirm')];
+        // Nothing tells whether it was changed by hand since: say so before it is put back.
+        if (last.unchecked) lines.push(T('undo_confirm_unchecked'));
+        window.dfConfirm(lines.join('\n\n'), T('undo_confirm_title')).then(function (yes) {
+            if (!yes) return;
+            state.edit = null;
+            sendChange(urls.accUndo, { change: id }, function (result) {
+                return { text: T(result.verified ? 'undo_done' : 'undo_unverified', { address: result.address || last.address }), bad: !result.verified };
+            }, true);
         });
     }
 
@@ -1663,13 +1985,91 @@
             if (currentOption(state.doors[service.door]) === option.id && !service.unconfirmed) return;
             changeDoor(service, option);
         } else if (act === 'add') {
-            openDoorEditor(state.doors[target.getAttribute('data-door')], target.getAttribute('data-email'));
+            var behind = state.doors[target.getAttribute('data-door')], stopped = state.byId[target.getAttribute('data-service')];
+            if (!madeAtCloudflare(behind)) { openDoorEditor(behind, target.getAttribute('data-email')); return; }
+            // A door made at Cloudflare: the person goes on the list of the address, once that is saved.
+            var lists = stopped ? (stopped.rules || []).filter(function (rule) { return rule.people; }) : [];
+            if (lists.length !== 1 || state.busy) return;
+            select(stopped.id);
+            state.pane = null;
+            state.chk = null;
+            openList(stopped, lists[0].i, target.getAttribute('data-email'));
+            renderAll();
+            var box = el.dock.querySelector('[data-fid="ed-save"]');
+            if (box) box.focus({ preventScroll: true });
+            if (el.dock.scrollIntoView) el.dock.scrollIntoView({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
+        } else if (act === 'acc-door') {
+            var from = state.byId[state.sel], to = state.doors[target.getAttribute('data-door')];
+            if (from && to && isAccount(from) && !state.busy && to.id !== from.door) moveAddress(from, to);
+        } else if (act === 'acc-undo') {
+            undoChange(target.getAttribute('data-change'));
+        } else if (act === 'acc-edit') {
+            var chosen = state.byId[state.sel];
+            if (!chosen || !isAccount(chosen)) return;
+            openList(chosen, parseInt(target.getAttribute('data-rule'), 10), '');
+            renderLead();
+            renderDock();
+            var who = el.dock.querySelector('[data-g="who"]');
+            if (who) who.focus({ preventScroll: true });
+        } else if (act === 'acc-cancel') {
+            var closing = state.edit;
+            state.edit = null;
+            renderDock();
+            var again = closing ? el.dock.querySelector('[data-fid="edit:' + closing.rule + '"]') : null;
+            if (again) again.focus({ preventScroll: true });
+        } else if (act === 'acc-drop' || act === 'acc-keep' || act === 'acc-unadd') {
+            var open = editedRule(), name = target.getAttribute('data-who');
+            if (!open || state.busy) return;
+            var list = act === 'acc-unadd' ? open.e.add : open.e.remove, at = list.indexOf(name);
+            if (act === 'acc-drop') {
+                if (at === -1 && open.e.add.length + open.e.remove.length >= 20) open.e.bad = T('err_ctl_too_many');
+                else if (at === -1) list.push(name);
+            } else if (at !== -1) list.splice(at, 1);
+            if (act !== 'acc-drop' || at !== -1) open.e.bad = '';
+            keepFocus(renderDock);
+            // A chip that is gone takes the focus with it: put it in the box.
+            if (!el.dock.contains(document.activeElement)) {
+                var field = el.dock.querySelector('[data-g="who"]');
+                if (field) field.focus({ preventScroll: true });
+            }
+        } else if (act === 'acc-plus') {
+            if (!editedRule() || state.busy) return;
+            var before = state.edit.text;
+            addPeople();
+            if (!state.edit.bad && !before && !state.edit.text && !el.dock.querySelector('[data-g="who"]').value.trim()) state.edit.bad = T('ed_empty');
+            renderDock();
+            var input = el.dock.querySelector('[data-g="who"]');
+            if (input) input.focus({ preventScroll: true });
+        } else if (act === 'acc-save') {
+            saveList();
         } else if (act === 'edit') {
             openDoorEditor(state.doors[target.getAttribute('data-door')], '');
         } else if (act === 'addrule') {
             var modal = document.getElementById('add_manual_rule_modal');
             if (modal && modal.showModal) modal.showModal();
         }
+    });
+
+    // The list editor: what is typed is kept, Enter adds it, and the choice of where to change is remembered.
+    el.dock.addEventListener('input', function (event) {
+        if (!state.edit || !event.target.getAttribute || event.target.getAttribute('data-g') !== 'who') return;
+        var had = !!state.edit.text.trim() || !!state.edit.bad;
+        state.edit.text = event.target.value;
+        state.edit.bad = '';
+        // "Save the list" wakes up as soon as something stands in the box.
+        if (had !== !!state.edit.text.trim()) keepFocus(renderDock);
+    });
+    el.dock.addEventListener('keydown', function (event) {
+        if (!state.edit || event.key !== 'Enter' || !event.target.getAttribute || event.target.getAttribute('data-g') !== 'who') return;
+        event.preventDefault();
+        if (state.busy) return;
+        state.edit.text = event.target.value;
+        if (!state.edit.text.trim()) return;
+        addPeople();
+        keepFocus(renderDock);
+    });
+    el.dock.addEventListener('change', function (event) {
+        if (state.edit && event.target.name === 'g-scope' && event.target.checked) state.edit.scope = event.target.value === 'door' ? 'door' : 'address';
     });
 
     // one tooltip for all paths

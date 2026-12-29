@@ -714,6 +714,66 @@ html[data-theme="light"] .gate {
 .g-rules li.deny b { color: var(--df-rdt); }
 .g-rules span { min-width: 0; overflow-wrap: anywhere; }
 .g-rules small { grid-column: 3; font-size: 12.5px; color: var(--df-dim); overflow-wrap: anywhere; }
+/* The list of a rule that was made at Cloudflare, open for changes. */
+.g-rules .g-edit { grid-column: 3; justify-self: start; margin-top: 2px; font-size: 13px; }
+.g-lnk:disabled, .g-btn:disabled { cursor: default; opacity: 0.5; }
+.g-ed {
+    grid-column: 2 / -1;
+    margin: 8px 0 4px;
+    padding: 12px;
+    border: 1px solid var(--df-ln2);
+    border-radius: 9px;
+    background: var(--df-sur);
+}
+.g-ed .g-chips { margin-top: 0; }
+.g-ed .g-say, .g-ed .g-also { margin-top: 10px; }
+.g-pc { gap: 6px; padding-right: 4px; }
+.g-pc > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.g-pc > small { flex: none; grid-column: auto; font-size: 12px; font-weight: 400; color: var(--df-dim); }
+.g-pc > button {
+    position: relative;
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border: 0;
+    border-radius: 13px;
+    background: none;
+    color: var(--df-mu);
+    font-size: 17px;
+    line-height: 1;
+    cursor: pointer;
+}
+/* A target a finger can hit, around the small cross. */
+.g-pc > button::after { content: ''; position: absolute; inset: -9px -5px; }
+.g-pc > button:hover:not(:disabled) { background: var(--df-ln); color: var(--df-ink); }
+.g-pc > button:disabled { cursor: default; opacity: 0.5; }
+.g-pc.gone { border-style: dashed; background: none; }
+.g-pc.gone > span { color: var(--df-dim); text-decoration: line-through; }
+.g-pc.new { border-color: var(--df-ink); background: var(--df-on); }
+.g-edin { display: flex; gap: 8px; margin-top: 10px; }
+.g-edin input {
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 12px;
+    border: 1px solid var(--df-ln2);
+    border-radius: 9px;
+    background: var(--df-bg);
+}
+.g-edin input::placeholder { color: var(--df-dim); opacity: 1; }
+.g-edin input:hover { border-color: var(--df-ln3); }
+.g-edin input:focus-visible { border-color: var(--df-ink); outline-offset: 0; }
+.g-scope { display: grid; gap: 2px; min-width: 0; margin: 12px 0 0; padding: 0; border: 0; }
+.g-scope legend { margin-bottom: 4px; padding: 0; font-size: 13px; color: var(--df-dim); }
+.g-scope label { display: flex; align-items: flex-start; gap: 9px; min-height: 36px; padding: 6px 0; cursor: pointer; }
+.g-scope input { flex: none; width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--df-ink); }
+.g-scope span { min-width: 0; overflow-wrap: anywhere; }
+/* The last change that was made here, with the way back. */
+.g-chg { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.g-chg > span { min-width: 0; overflow-wrap: anywhere; }
+.g-note .g-lnk, .g-warn .g-lnk { margin-left: 4px; }
 .g-finds { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; max-width: 66ch; }
 .g-finds li { display: flex; align-items: flex-start; gap: 10px; }
 .g-finds li > i {
@@ -747,7 +807,10 @@ html[data-theme="light"] .gate {
 @media (max-width: 480px) {
     .g-facts > div { display: block; }
     .g-rules li { grid-template-columns: 22px minmax(0, 1fr); }
-    .g-rules span, .g-rules small { grid-column: 2; }
+    .g-rules span, .g-rules small, .g-rules .g-edit { grid-column: 2; }
+    .g-ed { grid-column: 1 / -1; }
+    .g-edin { flex-wrap: wrap; }
+    .g-edin input { flex: 1 1 100%; }
     .g-share .g-ctn { width: 104px; }
     .g-list .g-ctn { width: 92px; font-size: 12px; letter-spacing: 0.04em; }
     .g-list .g-ctn.long { font-size: 11px; letter-spacing: 0.01em; }

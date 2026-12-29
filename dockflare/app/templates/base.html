@@ -183,108 +183,65 @@
     </dialog>
 
     <script>
+        // One question at a time for each of the three dialogs. A dialog can be closed without one
+        // of its buttons (Escape does it): that answers the question too, with what "Cancel" would
+        // have given, and lets go of the buttons. Otherwise the next question's OK would also
+        // answer this one. A question that is still open when the next one comes is answered the same way.
+        const dfOpen = {};
+        function dfAsk(modalId, dismissed, wire) {
+            return new Promise((resolve) => {
+                const modal = document.getElementById(modalId);
+                if (dfOpen[modalId]) dfOpen[modalId](dismissed);
+                const letGo = [];
+                const on = (target, type, handler) => {
+                    target.addEventListener(type, handler);
+                    letGo.push(() => target.removeEventListener(type, handler));
+                };
+                const settle = (answer) => {
+                    if (dfOpen[modalId] !== settle) return;
+                    dfOpen[modalId] = null;
+                    letGo.forEach((off) => off());
+                    if (modal.open) modal.close();
+                    resolve(answer);
+                };
+                dfOpen[modalId] = settle;
+                // The close of an earlier question can arrive late, when this one is open already.
+                on(modal, 'close', () => { if (!modal.open) settle(dismissed); });
+                wire(on, settle);
+                if (!modal.open) modal.showModal();
+            });
+        }
+
         window.dfAlert = function(message, title) {
             title = title || t('common.alert');
-            return new Promise((resolve) => {
-                const modal = document.getElementById('dockflare-alert-modal');
-                const titleEl = document.getElementById('dockflare-alert-title');
-                const messageEl = document.getElementById('dockflare-alert-message');
-                const okBtn = document.getElementById('dockflare-alert-ok');
-
-                titleEl.textContent = title;
-                messageEl.textContent = message;
-
-                const handleOk = () => {
-                    modal.close();
-                    okBtn.removeEventListener('click', handleOk);
-                    resolve();
-                };
-
-                okBtn.addEventListener('click', handleOk);
-                modal.showModal();
+            return dfAsk('dockflare-alert-modal', undefined, (on, settle) => {
+                document.getElementById('dockflare-alert-title').textContent = title;
+                document.getElementById('dockflare-alert-message').textContent = message;
+                on(document.getElementById('dockflare-alert-ok'), 'click', () => settle());
             });
         };
 
         window.dfConfirm = function(message, title) {
             title = title || t('common.confirm');
-            return new Promise((resolve) => {
-                const modal = document.getElementById('dockflare-confirm-modal');
-                const titleEl = document.getElementById('dockflare-confirm-title');
-                const messageEl = document.getElementById('dockflare-confirm-message');
-                const okBtn = document.getElementById('dockflare-confirm-ok');
-                const cancelBtn = document.getElementById('dockflare-confirm-cancel');
-
-                titleEl.textContent = title;
-                messageEl.textContent = message;
-
-                const handleOk = () => {
-                    modal.close();
-                    cleanup();
-                    resolve(true);
-                };
-
-                const handleCancel = () => {
-                    modal.close();
-                    cleanup();
-                    resolve(false);
-                };
-
-                const cleanup = () => {
-                    okBtn.removeEventListener('click', handleOk);
-                    cancelBtn.removeEventListener('click', handleCancel);
-                };
-
-                okBtn.addEventListener('click', handleOk);
-                cancelBtn.addEventListener('click', handleCancel);
-                modal.showModal();
+            return dfAsk('dockflare-confirm-modal', false, (on, settle) => {
+                document.getElementById('dockflare-confirm-title').textContent = title;
+                document.getElementById('dockflare-confirm-message').textContent = message;
+                on(document.getElementById('dockflare-confirm-ok'), 'click', () => settle(true));
+                on(document.getElementById('dockflare-confirm-cancel'), 'click', () => settle(false));
             });
         };
 
         window.dfPrompt = function(message, defaultValue, title) {
             defaultValue = defaultValue || '';
             title = title || t('common.input_required');
-            return new Promise((resolve) => {
-                const modal = document.getElementById('dockflare-prompt-modal');
-                const titleEl = document.getElementById('dockflare-prompt-title');
-                const messageEl = document.getElementById('dockflare-prompt-message');
+            return dfAsk('dockflare-prompt-modal', null, (on, settle) => {
                 const inputEl = document.getElementById('dockflare-prompt-input');
-                const okBtn = document.getElementById('dockflare-prompt-ok');
-                const cancelBtn = document.getElementById('dockflare-prompt-cancel');
-
-                titleEl.textContent = title;
-                messageEl.textContent = message;
+                document.getElementById('dockflare-prompt-title').textContent = title;
+                document.getElementById('dockflare-prompt-message').textContent = message;
                 inputEl.value = defaultValue;
-
-                const handleOk = () => {
-                    const value = inputEl.value;
-                    modal.close();
-                    cleanup();
-                    resolve(value);
-                };
-
-                const handleCancel = () => {
-                    modal.close();
-                    cleanup();
-                    resolve(null);
-                };
-
-                const handleEnter = (e) => {
-                    if (e.key === 'Enter') {
-                        handleOk();
-                    }
-                };
-
-                const cleanup = () => {
-                    okBtn.removeEventListener('click', handleOk);
-                    cancelBtn.removeEventListener('click', handleCancel);
-                    inputEl.removeEventListener('keypress', handleEnter);
-                };
-
-                okBtn.addEventListener('click', handleOk);
-                cancelBtn.addEventListener('click', handleCancel);
-                inputEl.addEventListener('keypress', handleEnter);
-
-                modal.showModal();
+                on(document.getElementById('dockflare-prompt-ok'), 'click', () => settle(inputEl.value));
+                on(document.getElementById('dockflare-prompt-cancel'), 'click', () => settle(null));
+                on(inputEl, 'keypress', (e) => { if (e.key === 'Enter') settle(inputEl.value); });
                 setTimeout(() => inputEl.focus(), 100);
             });
         };
