@@ -108,6 +108,22 @@ The gate has a second way in, drawn in its own colour below the internet: the ph
 - The checks read your default device profile. Custom device profiles are not looked at.
 - This part is new. It was built against Cloudflare's API reference and tried on stand-ins for Docker and Cloudflare, and the Docker half on a real Docker daemon. It has not yet been run against a live Cloudflare account.
 
+### The rest of your Cloudflare account
+
+The gate does not stop at what DockFlare made. It reads your whole Cloudflare account, and only reads it, and draws the rest next to DockFlare's own: tunnels that run on other machines, the names that point at them, the Access applications in front, and the private networks a WARP Connector or a tunnel carries to your devices.
+
+![An account with tunnels and Access applications that were made by hand, drawn next to DockFlare's own addresses](images/gate_view_account.png)
+
+- **Every name is followed to where it leads:** the tunnel it points at, the public hostname in that tunnel that answers it, and the target. A name whose tunnel is not connected or was deleted, or that the tunnel has no hostname for, is drawn in red with the reason.
+- **The door in front** is the Access application that decides for the name, found the way Cloudflare finds it. Addresses that ask the same stand behind one door, and a part of an address with an application of its own is an entry of its own. Choose an address to read every rule in the order Cloudflare tries them.
+- **Private networks** routed to a WARP Connector or a tunnel stand behind the door for your devices, with what each device profile's Split Tunnels do with them.
+- **Tunnels and what needs a look** lists every tunnel and connector and what looks wrong: addresses that do not answer, service tokens that ran out, names that go around Cloudflare past the Access application made for them, and leftovers.
+- **Keys in addresses stay hidden.** A part of a path that looks like a key is replaced by `…` before the address leaves DockFlare.
+
+![The list of tunnels and of what needs a look](images/gate_view_account_tunnels.png)
+
+What was made outside DockFlare is shown and left as it is: the gate cannot yet switch such a door or edit its list. Gateway policies are not read. The reading was run against one live account with every request that is not a read blocked.
+
 ## Architecture Overview
 
 Detailed architecture guide: [https://dockflare.app/architecture](https://dockflare.app/architecture)
@@ -172,6 +188,11 @@ For full setup documentation, use the project docs site:
     **To see your devices in the Gate View, add these optional permissions.** Sharing a container privately works without them: it uses `Account:Cloudflare Tunnel:Write`, which is in the list above.
     * `Account:Zero Trust:Read`, to list the enrolled devices and to check the Gateway proxy and the Split Tunnels. Use `Account:Zero Trust:Write` instead if DockFlare is to create the device check for the door "Only my devices"; with read access only, create a device check of the type *Gateway* at Cloudflare yourself first.
     * `Account:Cloudflare One Networks:Read`, to read the range private names are answered from.
+
+    **To see the rest of your account in the Gate View**, the permissions above already cover tunnels, DNS records and Access applications. Read access to these adds the rest; without one of them the gate says which part it could not read:
+    * `Account:Access: Service Tokens:Read`, to name service tokens and see when they run out.
+    * `Account:Zero Trust:Read`, for device profiles and what they do with a private network.
+    * `Zone:Workers Routes:Read` and `Account:Workers Scripts:Read`, for names that are answered by a Worker.
 
     **For optional DockFlare Email features, add these additional permissions:**
     * `Workers Scripts:Write`
