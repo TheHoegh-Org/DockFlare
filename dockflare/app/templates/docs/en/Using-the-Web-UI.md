@@ -6,7 +6,25 @@ The DockFlare Web UI is a powerful tool for managing, monitoring, and configurin
 
 The first page you see after logging in is the main dashboard. This is your central hub for viewing the state of all your managed services.
 
-*   **Managed Ingress Rules Table:** This table lists every ingress rule that DockFlare is managing, whether it comes from a Docker container or was created manually.
+### The Gate
+
+The top of the dashboard is one picture of everything that can be reached from the internet. It reads from left to right: the internet, the gate at Cloudflare, your containers.
+
+*   **Doors:** Every address is drawn behind its door. A door is what a visitor meets at Cloudflare before reaching the container: an Access Group, a zone default policy, or nothing at all. An address without a door is shown as *Open to everyone*.
+*   **Three checks:** A door can ask up to three things, always in this order: *Where are you?* (a country rule), *Who are you?* (the sign-in method) and *Are you on the list?* (the e-mail addresses and domains that are allowed). Click a check to see what that door asks.
+*   **Sign-ins:** A path is as wide as the number of sign-ins that were let in during the last 24 hours. Stopped sign-ins are marked at the check that most likely stopped them, and *Who is knocking* lists the most recent ones. A hollow path means that nothing is counted there: the door does not ask anyone to sign in, or its rules cannot be read.
+*   **Choosing an address:** Click an address to see its container, its door and the people on its list. From there you can open the address, switch it to another door, or edit the door. Switching asks for confirmation and is sent to Cloudflare right away. For a rule that comes from Docker labels this is a UI override, exactly as if you had used "Manage Rule".
+*   **Warnings:** What needs attention is written above the picture, each with a button that shows the address in question: a stopped container whose address still leads in, a door that Cloudflare has not confirmed, or a door whose Access Group no longer exists or has no rules.
+*   **Search and keyboard:** `Ctrl+K` moves to the search field, and typing narrows the picture to the matching containers and addresses. `Escape` clears the search. Every address, check and button can be reached with `Tab`.
+*   **Small screens:** On a narrow screen the picture is replaced by a list with the same content.
+
+**Seeing sign-ins needs one more token permission.** The numbers come from Cloudflare's Access authentication log. If DockFlare's API token may not read it, the gate says so and draws the picture without numbers. Add `Account:Access: Audit Logs:Read` to the token to see them.
+
+**What the gate cannot show.** For an address that follows a zone default policy, or that has an access rule of its own instead of an Access Group, the gate shows that the rule is there but not what it asks. You can still give such an address one of the doors.
+
+### Rules and Logs
+
+*   **Managed Ingress Rules Table:** Below the gate, this table lists every ingress rule that DockFlare is managing, whether it comes from a Docker container or was created manually.
     *   **Hostname:** The public hostname of the service.
     *   **Service:** The internal destination URL.
     *   **Source:** Indicates if the rule is from `Docker` or was created `Manually` in the UI.

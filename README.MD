@@ -45,6 +45,7 @@ The result is a set-it-and-forget-it workflow with a fully localized native expe
 ## Core Capabilities
 
 - **Automatic service discovery** from Docker labels.
+- **Gate View Dashboard**: one picture of every published address, the door Cloudflare Access puts in front of it, and the last 24 hours of sign-ins.
 - **Sovereign Email Suite**: A fully self-hosted email system using Cloudflare Email Routing as a stateless delivery layer with local data sovereignty.
 - **Multi-Domain Email Support**: Manage inbound and outbound email for an unlimited number of domains simultaneously.
 - **PWA-Ready Webmail**: Modern, installable Vue 3 webmail client with offline support and desktop/mobile push notifications.
@@ -58,6 +59,28 @@ The result is a set-it-and-forget-it workflow with a fully localized native expe
 - **Multi-Host Operation** through a master and lightweight agents.
 - **Secure Agent Communication** via Cloudflare Zero Trust service tokens.
 - **Backup & Restore** of encrypted configuration, runtime state, and email data.
+
+## The Gate View
+
+The dashboard opens with one picture of everything that can be reached from the internet: every published address, the door in front of it, and what Cloudflare Access let in or stopped during the last 24 hours.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/gate_view_dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="images/gate_view_light.png">
+    <img src="images/gate_view_light.png" alt="The DockFlare dashboard: seven addresses drawn behind the doors Cloudflare Access puts in front of them, with the sign-ins of the last 24 hours" />
+  </picture>
+</p>
+
+- **Every address is drawn behind its door.** A door is what a visitor meets at Cloudflare before reaching the container. Its checks are shown as three questions: where are you, who are you, and are you on the list. An address without a door is drawn as open to everyone.
+- **Sign-ins come from Cloudflare's Access log.** A path is as wide as the number of sign-ins that were let in, and a stopped sign-in is marked at the check that most likely stopped it. This needs one optional token permission (see [Prerequisites](#prerequisites)); without it the same picture is drawn without numbers.
+- **Choose an address to see and change who can reach it.** The door is switched with one click, after a confirmation, and the change is sent to Cloudflare right away. Someone who was stopped for not being on the list can be let in from the list of recent sign-ins.
+- **What needs attention is said in words above the picture**: a stopped container whose address still leads in, a door Cloudflare has not confirmed, a door whose Access Group no longer exists or has no rules.
+- **It works without a mouse and on a phone.** `Ctrl+K` finds a container or an address, every part can be reached with the keyboard, and on a narrow screen the picture becomes a list.
+
+![Choosing who can reach an address](images/gate_view_door.png)
+
+The table of ingress rules and the live log are still on the page, below the gate.
 
 ## Architecture Overview
 
@@ -116,6 +139,9 @@ For full setup documentation, use the project docs site:
     * `Account:Access: Service Tokens:Write`
     * `Zone:Zone:Read`
     * `Zone:DNS:Write`
+
+    **To see sign-ins in the Gate View, add this optional permission:**
+    * `Account:Access: Audit Logs:Read`
 
     **For optional DockFlare Email features, add these additional permissions:**
     * `Workers Scripts:Write`
@@ -408,6 +434,14 @@ docker compose up -d
 ```bash
 curl http://localhost:5000/ping
 curl http://localhost:5000/api/v2/overview
+```
+
+- Work on the web UI without Docker or Cloudflare. [`dockflare/dev/`](dockflare/dev/) holds the tests of the Gate View and a preview that runs the real web application on sample data:
+
+```bash
+pip install -r dockflare/requirements.txt
+python -m unittest discover -s dockflare/dev -p "test_*.py"
+python dockflare/dev/preview.py        # http://127.0.0.1:5055
 ```
 
 ## Documentation Map

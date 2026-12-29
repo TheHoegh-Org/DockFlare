@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Gate View on the Dashboard:** The dashboard now opens with one picture of everything that can be reached from the internet: every published address, the door Cloudflare Access puts in front of it (an Access Group, a zone default policy, an access rule of its own, or nothing), and the sign-ins of the last 24 hours. Choosing an address shows who can reach it and switches its door after a confirmation, and someone who was stopped for not being on a list can be let in from the list of recent sign-ins. Warnings above the picture name stopped containers whose address still leads in, doors Cloudflare has not confirmed, and doors whose Access Group is gone or has no rules. It works from the keyboard (`Ctrl+K` searches) and becomes a list on narrow screens.
+- **Sign-ins from Cloudflare's Access log:** DockFlare reads Cloudflare's Access authentication log to show who was let in and who was stopped. It only reads, keeps the answer for 45 seconds, and asks at most eight times per refresh. This needs the optional `Account:Access: Audit Logs:Read` token permission; without it the gate says so and is drawn without numbers.
+- **Tests and a local preview for the web UI:** [`dockflare/dev/`](dockflare/dev/) holds tests for the Gate View, a preview that runs the real web application on sample data without Docker or Cloudflare, and a browser check. None of it is part of the image.
+
+### Changed
+- **New look for the web UI:** One stylesheet restyles the navigation, cards, tables, forms and dialogs in light and dark mode, and the sign-in page and the setup wizard follow it. IBM Plex Sans is served by DockFlare itself and replaces Inter, whose font files are removed. The top bar shows the tunnel's state. `output.css` is rebuilt from the current templates.
+- **Access Group editor:** It can be opened straight from the Gate View, and its e-mail and sign-in method fields keep their width when shown.
+
+### Fixed
+- **Values in translated texts are escaped:** A value inserted into a translated text, such as a rule's path in a tooltip, ended up in the page as markup. No way to use this through DockFlare's own inputs was found.
+- **Setup wizard errors look like errors:** A failed step in the setup wizard was shown as a blue information note.
+
+
 ## [v3.1.6] - 2026-09-19
 
 ### Fixed
