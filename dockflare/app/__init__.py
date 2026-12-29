@@ -230,7 +230,7 @@ def create_app():
     main_js_version = get_static_asset_version(main_js_path)
     asset_versions = {
         name: get_static_asset_version(os.path.join(app_instance.static_folder, *name.split("/")))
-        for name in ("css/shell.css", "css/gate.css", "js/gate.js", "fonts/plex.css")
+        for name in ("css/shell.css", "css/gate.css", "css/entry.css", "js/gate.js", "fonts/plex.css")
     }
     app_instance.secret_key = os.urandom(24)
     app_instance.config['PREFERRED_URL_SCHEME'] = 'http'

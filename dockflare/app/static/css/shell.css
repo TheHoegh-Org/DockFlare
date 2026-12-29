@@ -263,6 +263,12 @@ html[data-theme="dark"] dialog::backdrop { background: rgba(0, 0, 0, 0.62); }
 }
 .input::placeholder,
 .textarea::placeholder { color: var(--df-dim); }
+.file-input {
+    background: var(--df-bg);
+    border-color: var(--df-ln2);
+    color: var(--df-ink);
+}
+.file-input::file-selector-button { text-transform: none; }
 
 .join-item.btn-disabled,
 .join-item[disabled] {

@@ -1,0 +1,245 @@
+/*
+ * The pages in front of the dashboard: sign-in and the setup wizard.
+ *
+ * They wear the same palette, type and controls as everything behind them
+ * (shell.css, which is loaded before this file). The sign-in page keeps its
+ * two halves: the portal animation on the left, the form on the right.
+ */
+
+/* ---------- sign-in ---------- */
+body.df-entry {
+    display: flex;
+    min-height: 100vh;
+    margin: 0;
+}
+
+.df-panel-left {
+    display: none;
+    position: relative;
+    width: 50%;
+    min-height: 100vh;
+    overflow: hidden;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: var(--df-sur);
+    border-right: 1px solid var(--df-ln);
+}
+@media (min-width: 768px) { .df-panel-left { display: flex; } }
+
+#df-portal-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+.df-panel-left-content {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+.df-portal-logo-center { width: 230px; }
+.df-tagline {
+    position: absolute;
+    bottom: 2.5rem;
+    left: 0;
+    right: 0;
+    padding: 0 2rem;
+    text-align: center;
+    color: var(--df-mu);
+    font-size: 14px;
+    line-height: 1.6;
+    transition: opacity 2.8s ease;
+}
+
+.df-panel-right {
+    flex: 1;
+    min-width: 0;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 2rem 1.5rem;
+}
+.df-form-container {
+    width: 100%;
+    max-width: 380px;
+    padding: 2.25rem 2rem;
+    border: 1px solid var(--df-ln);
+    border-radius: 14px;
+    background: var(--df-sur);
+}
+.df-mobile-logo {
+    display: block;
+    height: 46px;
+    margin: 0 auto 2rem;
+}
+@media (min-width: 768px) { .df-mobile-logo { display: none; } }
+
+.df-form-heading {
+    margin: 0 0 4px;
+    color: var(--df-ink);
+    font-size: 24px;
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+}
+.df-form-sub {
+    margin: 0 0 1.75rem;
+    color: var(--df-mu);
+    font-size: 14px;
+}
+
+.df-input {
+    display: block;
+    width: 100%;
+    height: 44px;
+    margin-bottom: 12px;
+    padding: 0 14px;
+    border: 1px solid var(--df-ln2);
+    border-radius: 9px;
+    background: var(--df-bg);
+    color: var(--df-ink);
+    font: inherit;
+    font-size: 15px;
+}
+.df-input::placeholder { color: var(--df-dim); }
+.df-input:focus {
+    border-color: var(--df-ink);
+    outline: 2px solid color-mix(in srgb, var(--df-ink) 35%, transparent);
+    outline-offset: 0;
+}
+
+.df-btn-primary {
+    display: block;
+    width: 100%;
+    height: 44px;
+    margin-top: 4px;
+    border: 0;
+    border-radius: 9px;
+    background: var(--df-ink);
+    color: var(--df-bg);
+    font: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.df-btn-primary:hover { background: color-mix(in srgb, var(--df-ink) 86%, var(--df-bg)); }
+
+.df-or {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 20px 0;
+    color: var(--df-dim);
+    font-size: 13px;
+}
+.df-or::before,
+.df-or::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--df-ln);
+}
+
+.df-btn-outline,
+.df-btn-webmail {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 44px;
+    margin-bottom: 10px;
+    padding: 0 16px;
+    border: 1px solid var(--df-ln2);
+    border-radius: 9px;
+    background: transparent;
+    color: var(--df-ink);
+    font-size: 15px;
+    font-weight: 500;
+    text-decoration: none;
+}
+.df-btn-outline:hover,
+.df-btn-webmail:hover {
+    border-color: var(--df-ln3);
+    background: var(--df-sur2);
+}
+.df-btn-outline svg { flex: none; width: 18px; height: 18px; }
+.df-btn-outline-label { flex: 1; text-align: center; }
+.df-btn-webmail {
+    justify-content: center;
+    margin-bottom: 0;
+    color: var(--df-mu);
+    font-size: 14px;
+}
+.df-btn-webmail:hover { color: var(--df-ink); }
+
+.df-entry-none {
+    margin: 0;
+    color: var(--df-mu);
+    font-size: 14px;
+    text-align: center;
+}
+
+/* Messages: a tint of the status colour, the text stays ink. */
+.df-flash {
+    margin-bottom: 16px;
+    padding: 10px 14px;
+    border: 1px solid var(--df-ln2);
+    border-radius: 9px;
+    background: var(--df-sur2);
+    color: var(--df-ink);
+    font-size: 14px;
+}
+.df-flash-success { border-color: color-mix(in srgb, var(--df-gn) 50%, transparent); background: color-mix(in srgb, var(--df-gn) 13%, var(--df-sur)); }
+.df-flash-error { border-color: color-mix(in srgb, var(--df-rd) 50%, transparent); background: color-mix(in srgb, var(--df-rd) 13%, var(--df-sur)); }
+.df-flash-warning { border-color: color-mix(in srgb, var(--df-am) 50%, transparent); background: color-mix(in srgb, var(--df-am) 13%, var(--df-sur)); }
+.df-flash-info { border-color: color-mix(in srgb, oklch(var(--in)) 50%, transparent); background: color-mix(in srgb, oklch(var(--in)) 13%, var(--df-sur)); }
+
+.df-theme-btn {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border: 1px solid var(--df-ln2);
+    border-radius: 50%;
+    background: var(--df-sur);
+    color: var(--df-mu);
+    cursor: pointer;
+}
+.df-theme-btn:hover { border-color: var(--df-ln3); color: var(--df-ink); }
+
+/* ---------- setup wizard ---------- */
+.df-setup .card { box-shadow: none; }
+.df-setup h1 { letter-spacing: -0.01em; }
+.df-setup .text-gray-500 { color: var(--df-mu); }
+.df-setup .label-text-alt { color: var(--df-mu); }
+.df-setup .label-text-alt.text-error { color: var(--df-rdt); }
+/* Long setting names wrap, so their values stay in view on a narrow screen. */
+.df-setup .table td { overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+    .df-setup .card .card .card-body { padding: 1rem 0.5rem; }
+    .df-setup .card .card .card-title { padding: 0 0.5rem; }
+    .df-setup .table td { padding-left: 0.5rem; padding-right: 0.5rem; }
+}
+/* DaisyUI draws a finished step in the primary colour; here that is ink. */
+.df-setup .steps .step::before,
+.df-setup .steps .step::after { background-color: var(--df-on); color: var(--df-mu); }
+.df-setup .steps .step-primary::before,
+.df-setup .steps .step-primary::after { background-color: var(--df-ink); color: var(--df-bg); }
+.df-setup .steps .step { color: var(--df-mu); font-size: 14px; }
+.df-setup .steps .step-primary { color: var(--df-ink); }
+.df-setup .btn-outline.btn-primary { border-color: var(--df-ln2); color: var(--df-ink); }
+.df-setup .btn-outline.btn-primary:hover { border-color: var(--df-ln3); background: var(--df-sur2); color: var(--df-ink); }
