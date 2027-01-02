@@ -1,0 +1,1422 @@
+<!doctype html>
+<html lang="da"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DockFlare · WARP og Access</title>
+<meta name="theme-color" content="#0c121c">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0c121c;color:#f5f8ff;font:16px/1.45 system-ui,sans-serif}
+main{width:min(1020px,96%);margin:0 auto;padding:clamp(12px,3vw,34px) 0}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 14px}
+.bar h1{font-size:clamp(20px,3vw,28px);margin:0;letter-spacing:-.04em}
+#designs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}
+#designs button,#reset{background:#192430;color:#dce8f4;border:1px solid #334455;min-height:44px;border-radius:12px;font:550 14px system-ui;cursor:pointer;flex:auto;padding:5px 12px}
+#reset{flex:none;background:transparent}
+#designs button[aria-pressed=true]{background:#99f2db;color:#0b2433;border-color:transparent}
+#designs button:hover,#reset:hover{border-color:#9dfbe6}
+#designs button:focus-visible,#reset:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.guide{color:#c3d1e2;margin:0 0 18px;font-size:15px}
+.guide b{color:#fff}
+[hidden]{display:none!important}
+@media(max-width:600px){
+.bar{margin:0 3px 8px}
+#designs{gap:4px;margin-bottom:10px}
+#designs button{padding:4px 9px}
+.guide{font-size:14px;margin:0 4px 10px}
+}
+:root{color-scheme:dark;--panel:#101d2c;--rule:#283a4b;--muted:#aec1d4;--focus:#80e7cf}
+body{background:#09121d}
+#shell{display:grid;grid-template-columns:235px minmax(0,1fr);max-width:1550px;margin:auto}
+#rail{height:100dvh;overflow:auto;position:sticky;top:0;border-right:1px solid var(--rule);padding:24px 12px;background:#0d1825;scrollbar-width:thin}
+#shell main{width:100%;max-width:1140px;padding:24px clamp(15px,3vw,44px) 46px;min-width:0}
+#shell .heading,.brand,.actionbar,.summary,.item,.endlinks{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.brand{font-size:21px;letter-spacing:-.8px;font-weight:700;padding:0 10px 12px}
+.brand svg{color:var(--focus)}
+#shell .heading{justify-content:space-between;margin:9px 0 15px}
+#shell h1{font-size:clamp(26px,3vw,35px);line-height:1.14;margin:0;letter-spacing:-.05em;outline:none}
+#shell h2{margin:0;font-size:21px;letter-spacing:-.03em}
+#shell #designs{margin:0}
+#shell #designs button{border-radius:10px}
+#shell button,#shell a{touch-action:manipulation}
+#shell button:focus-visible,#shell a:focus-visible,#shell input:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+#sections h3,.tag,.kicker{display:block;color:var(--muted);font:600 12px/1.45 system-ui;text-transform:uppercase;letter-spacing:.085em}
+#sections h3{margin:22px 12px 6px;color:#90a6bb}
+#sections a{display:flex;align-items:center;text-decoration:none;padding:9px 12px;min-height:40px;color:#cddced;font-size:15px;border-radius:8px;gap:10px}
+#sections a svg{flex-shrink:0}
+#sections a:hover{background:#172a3d}
+#sections a[aria-current]{background:#153b3e;color:#91fae1;font-weight:600}
+#menu-btn{display:none}
+#page,#switcher,.views{min-width:0}
+#shell .guide{margin:0 0 16px}
+#shell #note:not(:empty){border-radius:10px;padding:12px 14px;background:#153b3e;color:var(--focus);margin-bottom:14px}
+#shell .summary{border-radius:17px;border:1px solid var(--rule);background:var(--panel);padding:19px;justify-content:space-between;margin:15px 0}
+#shell .sub{color:var(--muted);font-size:14px;line-height:1.5;margin:4px 0 0}
+#shell .summary .sub{max-width:52ch}
+#shell .actionbar{justify-content:flex-end;gap:8px}
+#shell .actionbar a,#shell .actionbar button,#shell .dismiss,#menu-btn,#shell .appbtn,#shell .endlinks a{cursor:pointer;background:#192a3b;border:1px solid #354b5f;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;padding:9px 14px;font:550 14px/1.3 system-ui;min-height:44px;color:#f0f7ff}
+#shell .actionbar .primary,#shell .appbtn[aria-pressed=true]{background:var(--focus);color:#08202a;border-color:transparent}
+#shell .actionbar button:disabled{opacity:.5;cursor:default}
+#shell .actionbar :is(a,button):hover,#shell .endlinks a:hover,#shell .appbtn:hover{border-color:var(--focus)}
+#shell .apps{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+#shell .appbtn{flex-direction:column;align-items:start;gap:4px;min-width:0}
+#shell .appbtn small{color:inherit;opacity:.86;font-size:13px;font-weight:400}
+#shell .resource{border-radius:16px;border:1px solid var(--rule);background:var(--panel);overflow:hidden;margin-top:12px}
+#shell .item{border-bottom:1px solid var(--rule);padding:16px 18px;justify-content:space-between;overflow-wrap:anywhere}
+#shell .item:last-child{border-bottom:0}
+#shell .item>div:first-child{min-width:0;flex:1 1 200px}
+#shell .item strong{font-weight:600}
+#shell .kicker{color:var(--focus);margin-bottom:6px}
+#shell .start{margin-top:24px}
+#shell .endlinks{margin:16px 0;gap:8px}
+#shell .endlinks a{background:transparent;color:var(--focus)}
+#shell .overview{border-radius:18px;border:1px solid var(--rule);background:radial-gradient(ellipse at 60% 48%,#112e48,transparent 68%),#0c182b;position:relative;overflow:hidden}
+#shell .overview.bay{background:radial-gradient(ellipse at 60% 48%,#104754,transparent 65%),#061c26}
+#shell .overview svg{width:100%;display:block}
+#shell .overview [data-pick]{cursor:pointer}
+#shell .overview .caption{position:absolute;top:10%;left:4%;max-width:44%}
+#shell .overview h2{font-size:clamp(23px,3.2vw,40px);line-height:1.05;letter-spacing:-.04em}
+#shell .overview.bay h2{font-family:Georgia,serif;font-weight:400}
+#shell .overview .apps{padding:0 14px 14px}
+#shell dialog{background:#101f30;color:#f0f7ff;border:1px solid #43596f;border-radius:18px;max-width:min(94vw,560px);width:100%;padding:clamp(16px,3vw,28px);max-height:92dvh}
+#shell dialog::backdrop{background:#020a14cc;backdrop-filter:blur(4px)}
+#shell .line{display:flex;gap:10px;align-items:center;cursor:pointer;min-height:44px}
+#shell .line input{width:18px;height:18px;accent-color:var(--focus)}
+#scope{border-bottom:1px solid var(--rule);padding:12px 0;margin-bottom:12px}
+#effects{margin:18px 0;background:#0b1521;padding:14px;border-radius:14px}
+#effects .impact{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:9px 0 2px;font-size:14px}
+#effects .changed{color:#ffd39e}
+#menu-btn{display:none}
+@media(min-width:901px){#sections{display:block!important}}
+@media(max-width:900px){
+ #shell{display:block}
+ #rail{height:auto;max-height:88dvh;z-index:6;border:0;border-bottom:1px solid var(--rule);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:8px 3%}
+ #rail .brand{padding:0}
+ #menu-btn{display:inline-flex}
+ #sections{display:none;flex-basis:100%}
+ #menu-btn[aria-expanded=true]+#sections{display:grid;grid-template-columns:1fr 1fr}
+ #sections h3{grid-column:1/-1}
+ #sections a{min-height:44px}
+ #shell main{padding:10px 3% 30px}
+}
+@media(max-width:600px){
+ #shell .apps{grid-template-columns:1fr 1fr;gap:5px}
+ #shell .appbtn{padding:8px 10px}
+ #shell .heading{gap:10px}
+ #shell .heading #designs{width:100%}
+ #shell .summary,#shell .item{padding:14px}
+ #shell .overview .caption{position:static;padding:16px 14px 0;max-width:none}
+ #shell .overview .apps{padding:10px}
+ #shell .overview svg{min-height:158px}
+ #shell .bar{margin:0}
+ #shell .actionbar{justify-content:flex-start}
+ #shell .tag{font-size:11px}
+}
+@media(max-width:450px){#menu-btn[aria-expanded=true]+#sections{grid-template-columns:1fr}}
+
+#shell .linkmap{display:flex;align-items:center;gap:12px;margin:18px 0;background:linear-gradient(110deg,#122643,#111f30);border-radius:16px;border:1px solid var(--rule);overflow:hidden;padding-right:15px}
+#shell .linkmap svg{width:30%;max-width:320px;flex-shrink:0}
+#shell .linkmap>div{padding:18px 0}
+#shell .linkmap .endlinks{margin:8px 0 0}
+body[data-design=bay]{--panel:#10272f;--rule:#25434c;--focus:#78ecca;background:#091b23}
+body[data-design=bay] #rail{background:#0b1e27}
+body[data-design=bay] #shell .linkmap{background:radial-gradient(ellipse at 20% 30%,#17545a,transparent 55%),#0e262e}
+body[data-design=bay] #shell h1,body[data-design=bay] #shell .start{font-family:Georgia,serif;font-weight:400}
+body[data-design=bay] #shell .item{border-left:3px solid #275c60}
+body[data-design=lines] #shell .item{border-left:3px solid #5087ac}
+body[data-design=lines] #shell .item:nth-child(3n+2){border-left-color:#8f84cc}
+body[data-design=lines] #shell .item:nth-child(3n){border-left-color:#4ac0b1}
+#shell .linkmap .moving{stroke-dasharray:6 80;animation:travel 4s linear infinite}
+#shell .overview .beacon{transform-box:fill-box;transform-origin:center;animation:ztpulse 2.8s ease-in-out infinite}
+@media(prefers-reduced-motion:reduce){#shell .linkmap .moving,#shell .overview .beacon{animation:none}}
+@media(max-width:600px){
+ #shell .linkmap{display:block;padding:0 12px}
+ #shell .linkmap svg{display:block;width:100%;margin:auto}
+ #shell .linkmap>div{padding-top:0}
+ #shell .overview svg{width:100%;min-height:0}
+ #shell .overview.bay svg{width:130%;margin-left:-30%}
+}
+#shell .lookup{display:block;width:100%;margin:6px 0 12px;padding:12px;border:1px solid #39556b;border-radius:10px;background:#0b1521;color:#eef8ff;font:16px system-ui}
+#shell .lookup::placeholder{color:#aac0d4}
+#sections details{border-top:1px solid #273746;margin-top:8px;padding:4px 0}
+#sections summary,#shell .extra summary{cursor:pointer;color:#c9dbe9;font:550 14px/1.45 system-ui;padding:12px 10px}
+#sections summary::marker,#shell .extra summary::marker{color:var(--focus)}
+#shell .all{padding-bottom:10px}
+#shell .all .sub{padding:10px}
+#shell .all a small{margin-left:auto;color:var(--muted)}
+#shell #sections a{min-height:44px}
+#shell #sections .core{font-weight:550}
+#shell .extra{border-top:1px solid var(--rule);margin-top:12px}
+#shell .extra summary{padding:13px 3px;color:var(--focus)}
+#shell .sub a{color:var(--focus)}
+#shell .context{background:var(--panel);border-radius:16px;padding:18px;border:1px solid var(--rule);margin-top:12px}
+#shell .context h2{font-size:clamp(20px,3vw,26px);line-height:1.28;margin:0 0 5px}
+#shell .context .summary{padding:0;margin:0;background:none;border:0}
+#shell .context .actionbar{gap:7px;justify-content:start}
+#shell .context button,#shell .review button,#shell .pillbar button,#shell .switches button{border-radius:9px;min-height:44px;border:1px solid #42586b;background:#182a3a;color:#ecf7ff;font:550 14px system-ui;padding:8px 14px;cursor:pointer}
+#shell .targets{margin:0 0 18px;display:grid;grid-template-columns:1fr 1fr;gap:12px}
+#shell .targets label,#shell .scope-select{display:block;min-width:0;font:500 14px system-ui;color:var(--muted)}
+#shell select{display:block;width:100%;min-width:0;padding:12px 34px 12px 12px;margin:6px 0 0;appearance:none;color:#f5fbff;font:550 16px system-ui;border:1px solid #405769;border-radius:10px;background-color:#132538;background-image:linear-gradient(45deg,transparent 50%,#b4d2e7 50%),linear-gradient(135deg,#b4d2e7 50%,transparent 50%);background-position:calc(100% - 19px) 52%,calc(100% - 13px) 52%;background-repeat:no-repeat;background-size:6px 6px}
+#shell select:focus-visible,#shell summary:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+#shell .scene{display:flex;align-items:center;justify-content:space-between;border-radius:16px;background:radial-gradient(ellipse at 70% 70%,#1a4158,transparent 65%),#0e2032;border:1px solid var(--rule);margin:14px 0;overflow:hidden}
+#shell .scene .info{padding:20px;min-width:0;flex:1}
+#shell .scene svg{width:37%;flex:none;max-height:160px}
+#shell .scene h2{font-size:clamp(20px,3vw,27px);line-height:1.2}
+#shell .scene .sub{color:#c3d6e5}
+body[data-design=bay] #shell .scene{background:radial-gradient(ellipse at 65% 50%,#13534e,transparent 70%),#102936}
+#shell .scope-select{max-width:480px}
+#shell .matrix{display:grid;gap:6px;margin:12px 0}
+#shell .relation{border:1px solid var(--rule);background:var(--panel);border-radius:12px}
+#shell .relation label{cursor:pointer;display:flex;align-items:center;gap:13px;padding:13px;min-height:60px}
+#shell .relation label>span:nth-child(2){flex:1;min-width:0;overflow-wrap:anywhere}
+#shell .relation label b{display:block;font-weight:600}
+#shell .relation label small{display:block;color:#b1c6d9;font-size:14px;margin-top:4px}
+#shell .relation input{flex:none;appearance:none;display:grid;place-items:center;width:22px;height:22px;margin:0;background:#0b1522;border:1px solid #7996ae;border-radius:6px}
+#shell .relation input:checked{background:var(--focus);border-color:transparent}
+#shell .relation input:checked:after{content:'✓';color:#102a31;font-weight:900}
+#shell .relation label:has(input:checked){background:#56ebbd08;border-radius:12px}
+#shell .relation .status{font-size:13px;color:var(--muted);max-width:35%;text-align:right}
+#shell .relation .ready{color:var(--focus)}
+#shell .relation .warn{color:#ffc792}
+#shell .relation.modified{border-color:var(--focus)}
+#shell .review{position:sticky;bottom:8px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;padding:12px;gap:10px;background:#172b3b;border:1px solid #43637a;box-shadow:0 10px 24px #0205086b;border-radius:14px;z-index:3;font-size:14px}
+#shell .review .primary,#shell .context .primary{background:var(--focus);color:#08202a}
+#shell .pillbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:15px 0 10px}
+#shell .pillbar button[aria-pressed=true]{background:#174744;color:#c0ffed;border-color:#65c7b2}
+#shell .testcase{display:flex;gap:12px;flex-wrap:wrap;align-items:center;padding:12px 0;border-bottom:1px solid var(--rule);justify-content:space-between}
+#shell .testcase>div{flex:1 1 175px}
+#shell .testcase b{font-weight:600}
+#shell .checklist .line{margin:0;gap:10px}
+#shell .checklist .line input{flex:none}
+#shell .result{padding:14px;border:1px solid var(--rule);border-radius:12px;background:#0b1722;margin:14px 0}
+#shell .result strong{color:var(--focus)}
+#shell .result .pending{color:#ffc792}
+#shell .relation-title{font-size:17px;margin-top:20px}
+#shell .relation-title:focus{outline:none}
+#shell .sectionHead{display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap}
+#shell .minor{margin-top:14px;font-size:14px;color:var(--muted)}
+#shell .mini-layout{display:flex;align-items:center;gap:9px;font-size:14px;color:var(--muted)}
+#shell .mini-layout select{font-size:14px;width:auto;margin:0}
+#shell #designs{margin:0}
+#shell .linkmap{background:transparent!important;border-width:1px 0 0;border-radius:0}
+#shell .linkmap svg{display:none}
+#shell .linkmap .kicker{color:var(--muted)}
+#shell .item{border-left:none!important}
+#shell .review .actionbar{display:flex;flex-wrap:nowrap}
+#shell .sub{line-height:1.48}
+@media(max-width:900px){#menu-btn[aria-expanded=true]+#sections{display:block}}
+@media(max-width:600px){
+ #shell .targets{grid-template-columns:1fr;gap:9px}
+ #shell .scene svg{width:32%}
+ #shell .scene .info{padding:15px}
+ #shell .scene .sub{font-size:13px}
+ #shell .context{padding:12px}
+ #shell .relation label{gap:9px;padding:11px}
+ #shell .relation label small{font-size:13px}
+ #shell .relation .status{font-size:12px}
+ #shell .review{gap:6px}
+ #shell .review .actionbar{flex:1;justify-content:end}
+ #shell .review button{padding:8px 11px}
+ #shell .pillbar button{padding:8px 10px}
+ #shell .heading #designs{width:auto}
+ #shell .heading{align-items:center}
+ #shell .heading h1{font-size:24px}
+ #shell .mini-layout{font-size:0;gap:0}
+ #shell .mini-layout select{font-size:14px;max-width:134px;padding-left:9px}
+ #shell .linkmap{padding:0}
+ #shell .linkmap>div{padding-top:10px}
+}
+/* Device registration */
+#shell :is(.setup-wrap,.grant-line,.setup-actions,.scene,.result,.endlinks,#note,#sections a,.warping,.relation-title,.summary){overflow-wrap:anywhere}
+#shell .probe-select{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) auto;gap:12px;align-items:end;margin:0 0 16px}
+#shell .probe-select label,#shell .field,.os legend{display:block;color:#bcd0df;font-size:.9rem;font-weight:500;min-width:0}
+#shell .probe-select .primary{min-height:47px}
+#shell .sectionHead .actionbar [data-new]{background:transparent;color:var(--focus);border-color:#386164}
+#shell .after-probe{display:none}
+#shell #enroll{--line-fill:linear-gradient(90deg,#79c5ff,#7cf1d2);--base:#132538;--field-rule:#41596c}
+body[data-design=bay] #shell #enroll{--line-fill:linear-gradient(90deg,#47bda7,#88fada);--base:#102e36;--field-rule:#3e6570}
+.steps{padding:0;display:grid;grid-template-columns:repeat(4,1fr);margin:24px 0 18px;gap:6px;list-style:none;color:var(--muted);font-size:.92rem}
+.steps li{display:grid;gap:10px}
+.steps li:after{content:'';height:3px;background:var(--rule);border-radius:8px}
+.steps .complete:after,.steps [aria-current]:after{background:var(--line-fill)}
+.steps .complete{color:var(--focus)}
+.steps .complete:before{content:none}
+.steps [aria-current]{color:#fff;font-weight:680}
+#shell .setup-wrap{display:grid;grid-template-columns:40% minmax(0,1fr);border-radius:20px;overflow:hidden;border:1px solid var(--rule);background:var(--panel)}
+#shell .setup-visual{display:flex;flex-direction:column;justify-content:center;text-align:center;padding:32px 0;background:radial-gradient(ellipse at 42% 34%,#213465 0%,transparent 60%),linear-gradient(160deg,#142c48,#0a192d 85%);border-right:1px solid var(--rule)}
+body[data-design=bay] #shell .setup-visual{background:radial-gradient(ellipse at 54% 37%,#16505c,transparent 65%),#0a1f2c}
+#shell .setup-visual>div{padding:16px;margin-bottom:auto}
+#shell .setup-visual svg{display:block;width:100%;margin:auto 0 0}
+#shell .setup-visual .trace{stroke-linecap:round;stroke-dasharray:3 169;animation:travel 4s linear infinite}
+#shell .setup-visual h3{margin:0;font-size:clamp(1.3rem,2.4vw,2rem);line-height:1.15;letter-spacing:-.04em}
+#shell .setup-body{padding:clamp(20px,3vw,34px);align-self:center;min-width:0}
+#shell .setup-body h2{line-height:1.22;font-size:clamp(1.35rem,2.4vw,1.8rem);outline:0}
+body[data-design=bay] #shell .setup-visual h3,body[data-design=bay] #shell .setup-body h2{font-family:Georgia,serif;font-weight:400}
+#shell .setup-body .sub{font-size:.92rem;margin:10px 0 0}
+#shell #enroll .field{margin:14px 0 0}
+#shell #enroll .field input,#shell #enroll select{margin-top:5px;width:100%;background-color:var(--base);color:#f3faff;font:500 1rem system-ui;min-height:46px;border:1px solid var(--field-rule);border-radius:10px}
+#shell #enroll .field input{padding:10px 12px}
+#shell #enroll .field input[aria-invalid]{border-color:#ffb386}
+#shell #invalid:not(:empty){font-size:.95rem;margin-top:12px;color:#ffbb93}
+#shell .known{margin:20px 0 14px;padding:15px 16px;border-radius:12px;background:#03131f77;border-left:3px solid #6abfb6}
+#shell .known .sub{margin-top:5px}
+#shell .setup-actions{display:flex;align-items:center;justify-content:space-between;margin-top:12px;gap:8px;flex-wrap:wrap}
+#shell .setup-actions .primary{font-size:.98rem;min-height:48px;min-width:140px;padding-inline:20px}
+#shell #cancel-new{background:transparent;border-color:transparent;color:var(--muted);padding-inline:6px}
+#shell #cancel-new:hover{color:white}
+#shell .os{padding:0;margin:20px 0 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;min-width:0;border:0}
+#shell .os legend{margin-bottom:6px;padding:0}
+#shell .os label{position:relative;cursor:pointer}
+#shell .os input{position:absolute;opacity:0}
+#shell .os span{display:grid;place-items:center;min-height:46px;border-radius:10px;border:1px solid var(--field-rule);background:var(--base);font-size:.95rem;font-weight:550}
+#shell .os input:checked+span{background:#18494b;color:#b7ffea;border-color:var(--focus)}
+#shell .os input:focus-visible+span{outline:2px solid white;outline-offset:2px}
+#shell .setup-wrap.wide{display:block;background:transparent;border:none;border-radius:0;overflow:visible}
+#shell .wide .setup-body{padding:5px 0}
+#shell .wide .sectionHead{align-items:flex-end}
+#shell #enroll .wide .field{margin:0}
+#shell .wide+.setup-actions{position:sticky;bottom:6px;padding:10px;border-radius:14px;background:#172b3b;border:1px solid #426074;box-shadow:0 8px 26px #05091280;z-index:2}
+#shell .grant-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:0}
+#shell .grant-grid label{height:100%;min-height:76px}
+#shell .grant-grid label:has(:disabled){cursor:default}
+#shell .grant-grid input:disabled{background:transparent;border-color:#446c6c}
+#shell .grant-grid input:disabled:after{color:var(--focus)}
+#shell .grant-grid input:checked:not(:disabled):after{font-size:1rem}
+#shell .grant-grid .relation:has(:checked:not(:disabled)){border-color:var(--focus)}
+#shell .grant-line{border-block-end:1px solid var(--rule);padding:15px 0;display:flex;align-items:baseline;gap:4px 12px;flex-wrap:wrap;justify-content:space-between}
+#shell .grant-line span{font-size:.9rem;color:var(--focus)}
+#shell .grant-line .sub{margin:0;flex-basis:100%}
+#shell #picked{font-size:.92rem;color:var(--focus)}
+#shell .probe-select select,#shell #enroll select,#shell .actionbar,#shell .endlinks a,.grant-grid .relation{min-width:0;max-width:100%}
+#shell #df-zt .warping header{display:none}
+#shell #df-zt .warping .copy{padding-top:20px}
+#df-zt .warping .stops{padding-inline:4px}
+#df-zt .warping .stops div{padding:0 3px}
+#shell #df-zt .warping footer{margin-top:14px}
+#shell :is(.grant-grid,.matrix) .relation{scroll-margin:80px 0 120px}
+#shell .field input{scroll-margin:80px 0 90px}
+@media(min-width:741px){#shell .setup-wrap:not(.wide){min-height:445px}}
+@media(max-width:740px){
+ #shell .probe-select{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #shell .probe-select .actionbar{display:none}
+ #shell .after-probe{display:flex;margin-top:12px}
+ #shell .setup-wrap{grid-template-columns:minmax(0,1fr);border-radius:15px}
+ #shell .setup-visual{flex-direction:row-reverse;align-items:center;text-align:left;padding:0;justify-content:space-between;border-right:0;border-bottom:1px solid var(--rule)}
+ #shell .setup-visual svg{width:39%;max-width:192px;flex:none;margin:0}
+ #shell .setup-visual>div{margin:0;padding:14px 0 14px 16px}
+ #shell .setup-visual .kicker{margin:0 0 3px}
+ #shell .setup-visual .sub{margin-top:3px}
+ #shell .setup-body{padding:17px}
+ #shell .setup-body .sub{font-size:.9rem}
+ #shell .steps{margin:12px 0;gap:5px;font-size:.875rem}
+ #shell .steps li{gap:7px}
+ #shell #enroll .field{margin-top:10px}
+ #shell .wide .field{width:100%}
+ #shell .grant-grid{grid-template-columns:minmax(0,1fr);gap:6px}
+ #shell .grant-grid label{min-height:68px}
+ #shell .grant-grid .relation label small{font-size:.88rem}
+ #shell #picked{order:-1;flex:0 0 100%;text-align:right}
+ #shell .wide+.setup-actions{gap:4px 0}
+ #shell .setup-actions .actionbar{gap:6px}
+ #shell .setup-actions .primary{min-width:0;padding-inline:14px;font-size:.92rem}
+ #shell #cancel-new{padding-inline:2px}
+ #shell .setup-actions button{padding-inline:10px}
+ #shell .review .actionbar{flex-wrap:wrap}
+}
+@media(max-width:480px){
+ #shell .probe-select{grid-template-columns:minmax(0,1fr);gap:7px;margin-bottom:10px}
+ #shell .os span{font-size:.875rem}
+ #shell .scene .info{padding-inline:12px}
+ #shell .setup-actions .primary{padding-inline:10px}
+ #shell .os{margin-top:12px}
+ #shell .os span{min-height:44px;font-size:.86rem}
+ #shell .setup-wrap .known{padding:11px 12px;margin:12px 0 0}
+ #shell #df-zt .warping .copy{padding-top:12px}
+}
+@media(max-width:355px){
+ #shell .setup-actions .actionbar button{padding-inline:8px;font-size:.875rem}
+ #shell .wide+.setup-actions{padding:8px}
+ #shell .mini-layout select{max-width:122px}
+}
+@media(prefers-reduced-motion:reduce){#shell .setup-visual .trace{animation:none}}
+
+</style>
+</head>
+<body><div id="shell">
+<aside id="rail">
+<div class="brand"><svg viewBox="0 0 36 36" width="31" height="31" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" aria-hidden="true"><path d="M3 29V18a15 15 0 0 1 30 0v11M10 29V18a8 8 0 0 1 16 0v11M17 29V18"/></svg>FlareControl</div>
+<button id="menu-btn" aria-expanded="false" aria-controls="sections">Menu</button>
+<nav id="sections" aria-label="Moduler"></nav>
+</aside>
+<main>
+<div class="bar"><span class="tag">Demo · Fiktive data</span><button id="reset">Nulstil demo</button></div>
+<div class="heading"><h1 id="page-title" tabindex="-1">Overblik</h1><nav id="designs" class="mini-layout" aria-label="Vælg design"></nav></div>
+<div id="note" role="status"></div>
+<div id="page"></div>
+<dialog id="check-dialog" aria-labelledby="check-title">
+ <h2 id="check-title"></h2>
+ <div id="check-content"></div>
+ <div class="actionbar"><button id="back">Tilbage</button><button id="apply" class="primary">Gem i demo</button></div>
+</dialog>
+<dialog id="editor" aria-labelledby="edit-title">
+<form method="dialog">
+<div class="bar"><span class="tag">Access · Simulering</span><button aria-label="Luk" class="dismiss">Luk</button></div>
+<h2 id="edit-title"></h2>
+<div id="scope"></div>
+<label class="line"><input type="checkbox" id="require-device">Kræv en godkendt enhed</label>
+<p class="sub">WARP, gruppemedlemskab og MFA kræves fortsat.</p>
+<div id="effects" aria-live="polite"></div>
+<div class="actionbar"><button>Annuller</button><button type="button" class="primary" id="commit">Gem i demo</button></div>
+</form>
+</dialog>
+<noscript>Denne forhåndsvisning kan ikke køre demoen. Åbn filen i en browser med JavaScript slået til.</noscript>
+<div id="df-zt">
+<style>
+#df-zt{container-type:inline-size}
+#df-zt .studio{--bg:light-dark(#09202a,#061720);--ink:#f2fffc;--soft:#a8c9cd;--a:#6df9d3;--b:#ff966e;--line:#ffffff2b;--zoom:1;position:relative;isolation:isolate;overflow:hidden;border-radius:20px;background:var(--bg);color:var(--ink);font:14px/1.35 system-ui,sans-serif}
+#df-zt .studio *{box-sizing:border-box}
+#df-zt .studio header,#df-zt .studio footer,#df-zt .studio nav{display:flex;align-items:center;margin:0 4%;gap:12px}
+#df-zt .studio header{height:66px;border-bottom:1px solid var(--line);font-size:12px;color:var(--soft)}
+#df-zt header b{font:750 21px system-ui;letter-spacing:-1px;margin-right:auto;color:var(--ink)}
+#df-zt header b{display:flex;align-items:center;gap:8px}
+#df-zt header svg{color:var(--a)}
+#df-zt header span{border:1px solid var(--line);border-radius:20px;padding:4px 10px}
+#df-zt .stage{position:relative;height:clamp(314px,43cqw,422px);overflow:hidden}
+#df-zt .stage svg{width:100%;height:100%;position:absolute;inset:0;transform:scale(var(--zoom))}
+#df-zt .copy{position:absolute;left:4%;top:13%;pointer-events:none}
+#df-zt .studio h2{color:inherit;font:600 clamp(32px,5.3cqw,54px)/1.02 system-ui;letter-spacing:-.06em;margin:10px 0}
+#df-zt .copy small{font:600 11px/1.4 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.13em;color:var(--a)}
+#df-zt .copy p{font-size:14px;color:var(--soft);margin:0}
+#df-zt .studio nav{align-items:stretch;gap:8px;padding:14px 0}
+#df-zt .studio button{font:600 15px system-ui;color:inherit;flex:1;background:transparent;border:1px solid var(--line);border-radius:13px;min-width:0;padding:13px;text-align:left;cursor:pointer}
+#df-zt .studio button small{display:block;color:var(--soft);font:12px ui-monospace,monospace;margin-top:6px}
+#df-zt .studio button:before{content:'✓';color:var(--a);float:right;font-size:14px}
+#df-zt .studio button.blocked:before{content:'×';color:var(--b);font-weight:900}
+#df-zt .studio button.blocked small{color:var(--b)}
+#df-zt .studio button[aria-pressed=true]{background:color-mix(in srgb,var(--sel) 11%,var(--bg));border-color:var(--sel);box-shadow:inset 0 -3px var(--sel)}
+#df-zt .studio button:hover{border-color:var(--ink)}
+#df-zt .studio button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+#df-zt .studio footer{border-top:1px solid var(--line);padding:17px 0 20px;justify-content:space-between;font-size:13px;color:var(--soft);gap:14px}
+#df-zt .studio footer strong{display:block;color:var(--ink);font-size:17px;letter-spacing:-.03em}
+#df-zt .studio footer .identity{display:flex;align-items:center;gap:12px}
+#df-zt .portrait{display:grid;place-items:center;flex:none;width:44px;height:44px;font-weight:650;font-size:15px;background:color-mix(in srgb,var(--a) 13%,var(--bg));border-radius:50%;color:var(--a)}
+#df-zt .studio .proof{display:flex;gap:8px 18px;font-size:12px;margin:9px 0 0;flex-wrap:wrap}
+#df-zt .proof em{font-style:normal;font-weight:700;color:var(--a)}
+#df-zt .studio .denied{color:var(--b)}
+#df-zt .studio .simulation{display:flex;flex-direction:column;justify-content:center;flex-shrink:0;gap:7px;border-left:1px solid var(--line);padding-left:20px}
+#df-zt .simulation label{color:var(--ink);cursor:pointer;display:flex;gap:8px;align-items:center;font-size:13px;font-weight:550;min-height:32px}
+#df-zt .simulation input{appearance:none;display:block;width:36px;height:21px;background:var(--soft);border:0;border-radius:20px;margin:0;padding:3px;cursor:pointer}
+#df-zt .simulation input:checked{background:var(--a)}
+#df-zt .simulation input:before{content:'';display:block;border-radius:50%;width:15px;height:15px;background:var(--bg)}
+#df-zt .simulation input:checked:before{transform:translateX(15px)}
+#df-zt .simulation input:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+#df-zt .simulation small{font:600 10px ui-monospace,monospace;text-transform:uppercase;letter-spacing:.11em}
+#df-zt .studio .reason{color:var(--soft);display:block;margin-top:3px}
+#df-zt .studio .stage [data-pick]{cursor:pointer}
+#df-zt .studio .stage [data-pick]:hover{filter:brightness(1.2)}
+#df-zt .beacon{transform-box:fill-box;transform-origin:center;animation:ztpulse 2.8s ease-in-out infinite}
+@keyframes ztpulse{50%{transform:scale(1.38);opacity:.28}}
+#df-zt .sky{background:radial-gradient(ellipse at 70% 43%,#125563,transparent 58%),var(--bg)}
+#df-zt .pier{--bg:light-dark(#eeeae0,#e4dfd4);--ink:#172a2a;--line:#18373433;--soft:#4e605c;--a:#006d65;--b:#b53210}
+#df-zt .pier h2{font:italic 5.7cqw/.96 Georgia;letter-spacing:-.065em}
+#df-zt .pier button{border-radius:0;border-width:2px 0 0}
+#df-zt .orbit{--bg:light-dark(#1d112b,#12091f);--a:#ebb3ff;--soft:#c5b7d9;--b:#ffb181;background:radial-gradient(ellipse at 50% 40%,#501b54,transparent 60%),var(--bg)}
+#df-zt .orbit .copy{left:50%;top:50%;transform:translate(-50%,-50%);text-align:center}
+#df-zt .orbit h2{font:400 4.7cqw/1 Georgia;letter-spacing:-.045em}
+#df-zt .orbit button{text-align:center;border-radius:40px}
+#df-zt .orbit button:before{display:none}
+#df-zt .ice{--bg:light-dark(#e2edfb,#d2e3fa);--ink:#112658;--soft:#374f79;--a:#224ed3;--b:#b62d12;--line:#123c722b;background:linear-gradient(112deg,var(--bg) 35%,#9fbdfb)}
+#df-zt .ice button{background:#ffffff80}
+#df-zt .ice .copy{top:22%}
+#df-zt .flow{--bg:light-dark(#102138,#0b172a);--a:#83caff;--b:#ffc06d;--soft:#b0c5de}
+#df-zt .flow .copy{top:7%}
+#df-zt .flow h2{font-size:4cqw}
+#df-zt .flow button{border:0;border-radius:0;border-top:3px solid var(--route)}
+@container(max-width:730px){
+#df-zt .studio footer{display:block;padding:13px 0}
+#df-zt .studio .simulation{border:0;border-top:1px solid var(--line);padding:9px 0 0;flex-direction:row;align-items:center;justify-content:space-between;margin-top:13px}
+#df-zt .studio .simulation label{min-height:44px}
+#df-zt .studio .proof{gap:4px 12px}
+}
+@container(max-width:600px){
+#df-zt .studio header{height:54px;font-size:11px;gap:7px}
+#df-zt .studio header b{font-size:17px;gap:4px}
+#df-zt .studio header svg{width:19px}
+#df-zt .studio header span{padding:4px 7px}
+#df-zt .stage{height:316px}
+#df-zt .stage svg{height:72%;top:28%;width:122%;left:-13%}
+#df-zt .studio .copy{top:6%}
+#df-zt .studio h2{font-size:29px;margin:5px 0}
+#df-zt .copy br{display:none}
+#df-zt .copy p{font-size:12px}
+#df-zt .studio .copy small{font-size:10px}
+#df-zt .studio .portrait{display:none}
+#df-zt .studio footer strong{font-size:16px}
+#df-zt .studio nav{display:grid;grid-template-columns:1fr 1fr}
+#df-zt .studio button{padding:10px;font-size:13px}
+#df-zt .studio button small{margin-top:3px;font-size:11px}
+#df-zt .studio footer{display:block;padding:11px 0;font-size:12px}
+#df-zt footer strong{display:block;margin-bottom:4px}
+#df-zt .orbit .copy{top:50%}
+#df-zt .orbit svg{height:100%;top:0;width:180%;left:-40%}
+#df-zt .orbit h2{font-size:7.8cqw}
+#df-zt .pier svg,#df-zt .ice svg{width:156%;left:-49%}
+#df-zt .flow svg{width:112%;left:-6%;top:17%;height:80%}
+}
+@media(prefers-reduced-motion:reduce){#df-zt .beacon{animation:none}}
+
+#df-zt .studio{--bg:#061720;box-shadow:0 10px 38px #0003;border:1px solid #ffffff25}
+#df-zt .pier{--bg:#eeeae0}
+#df-zt .orbit{--bg:#12091f}
+#df-zt .ice{--bg:#e2edfb}
+#df-zt .flow{--bg:#0b172a}
+#df-zt .studio .copy small,#df-zt .simulation small{font-size:12px}
+#df-zt .studio .proof,#df-zt .studio .reason,#df-zt .simulation label,#df-zt .studio button small{font-size:14px}
+#df-zt .studio .simulation label{min-height:44px}
+#df-zt .studio button{touch-action:manipulation}
+#df-zt .simulation input{-webkit-appearance:none}
+#df-zt .studio .stage svg{touch-action:manipulation}
+#df-zt .studio footer .identity{min-width:0}
+@media(max-width:740px){
+#df-zt .stage{height:clamp(195px,31vh,300px)}
+#df-zt .studio .copy p{font-size:13px}
+#df-zt .studio header{height:48px}
+#df-zt .studio nav{padding:9px 0}
+#df-zt .studio button{font-size:14px;padding:8px 10px}
+#df-zt .studio button small{font:13px system-ui}
+#df-zt .studio footer{padding:9px 0}
+#df-zt .studio .simulation{margin-top:8px;padding:4px 0 0}
+#df-zt .studio .proof{margin-top:5px;font-size:13px}
+}
+@media(max-width:380px){
+#df-zt .studio header{font-size:10px}
+#df-zt .studio button small{font-size:12px}
+#df-zt .studio .simulation small{letter-spacing:0}
+#df-zt .studio .copy h2{font-size:23px}
+}
+.mode{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.mode button{border:none;background:none;cursor:pointer;color:#a6b6ca;font:650 clamp(17px,3vw,24px) system-ui;letter-spacing:-.03em;padding:8px 10px 9px;border-bottom:3px solid transparent;min-height:44px}
+.mode button[aria-pressed=true]{color:#87f4d0;border-color:currentColor}
+.mode button:focus-visible{outline:2px solid #fff}
+#designs button[hidden]{display:none}
+#df-zt .harbor{--bg:#061c26;--a:#77f3cc;--b:#ffab79;--soft:#b1d5d7;background:radial-gradient(ellipse at 63% 45%,#104754,transparent 67%),var(--bg)}
+#df-zt .harbor h2{font-family:Georgia,serif;font-weight:400}
+#df-zt .harbor button{border-radius:8px}
+#df-zt .warping .stage{height:auto;overflow:visible;display:flex;flex-direction:column}
+#df-zt .warping .stage svg{display:block;position:static;width:100%;height:auto;aspect-ratio:880/232}
+#df-zt .warping .copy{position:static;order:-1;padding:18px 4% 0}
+#df-zt .warping .copy h2{font-size:clamp(25px,4cqw,42px);margin:5px 0 7px}
+#df-zt .warping .copy p{font-size:15px}
+#df-zt .stops{display:grid;grid-template-columns:repeat(4,1fr);margin:0 0 6px}
+#df-zt .stops div{text-align:center;font-size:15px;font-weight:600;min-width:0}
+#df-zt .stops span{display:block;font-size:14px;font-weight:450;margin-top:3px;color:var(--soft)}
+#df-zt .stops .good{color:var(--a)}
+#df-zt .stops .stop{color:var(--b)}
+#df-zt .warping .simulation{gap:0;min-width:205px}
+#df-zt .warping .simulation label{height:44px;min-height:44px}
+#df-zt .warping .simulation small{margin-bottom:6px}
+#df-zt .warping button small{font:13px system-ui}
+#df-zt .studio .simulation input{transition:background .18s}
+#df-zt .studio .simulation input:before{transition:transform .18s}
+#df-zt .moving{stroke-dasharray:6 80;animation:travel 2.2s linear infinite}
+@keyframes travel{to{stroke-dashoffset:-172}}
+#df-zt .warping .proof{gap:5px 12px}
+#df-zt .warping .portrait{color:var(--a)}
+#df-zt .warping .portrait svg{width:26px;height:26px}
+@media (prefers-reduced-motion:reduce){#df-zt .moving{animation:none}#df-zt .studio .simulation input,#df-zt .studio .simulation input:before{transition:none}}
+@container(max-width:730px){
+ #df-zt .warping .simulation{flex-direction:row;gap:9px;justify-content:space-between}
+ #df-zt .warping .simulation small{display:none}
+ #df-zt .warping .simulation label{font-size:14px;gap:6px}
+ #df-zt .warping .stage svg{aspect-ratio:440/158}
+ #df-zt .warping .copy p{font-size:14px}
+ #df-zt .warping .copy{padding-top:12px}
+ #df-zt .stops div{font-size:clamp(12px,3.55cqw,15px)}
+ #df-zt .stops span{font-size:clamp(12px,3.3cqw,14px)}
+ #df-zt .warping .stage{margin-bottom:4px}
+}
+@media(max-width:385px){
+ .mode{gap:1px}
+ .mode button{padding-inline:6px}
+ #reset{font-size:13px;padding:5px 8px}
+ #df-zt .warping .simulation label{font-size:13px}
+ #df-zt .warping .simulation{gap:3px}
+ #df-zt .warping button small{font-size:12px}
+}
+</style>
+<div class="views" aria-label="DockFlare · WARP og Access" data-previous-label="Forrige" data-next-label="Næste">
+<section data-variant="Nordkæden" aria-label="Nordkæden"><div class="studio sky"></div></section>
+<section data-variant="Havnebyen" aria-label="Havnebyen" hidden><div class="studio pier"></div></section>
+<section data-variant="Kredsløb" aria-label="Kredsløb" hidden><div class="studio orbit"></div></section>
+<section data-variant="Isflager" aria-label="Isflager" hidden><div class="studio ice"></div></section>
+<section data-variant="Lysbaner" aria-label="Lysbaner" hidden><div class="studio flow"></div></section>
+<section data-variant="Nordhavnen" aria-label="Nordhavnen" hidden><div class="studio harbor"></div></section>
+</div>
+</div>
+<div id="switcher"></div>
+<script>
+(()=>{
+const root=document.getElementById('df-zt')
+const names=['Atlas','Rapporter','Wiki','Hjem']
+const people=['Ida Holm','Maja Lund','Emil Berg','Noah Birk']
+const teams=['Redaktion','Økonomi','Udvikling','Familie']
+const devices=['MacBook','iPad','Windows-pc','iPhone']
+const original=[true,false,true,true]
+const approved=original.slice()
+const grants=original.slice()
+const colors=['#64dfbc','#ff9965','#bb99ff','#70caff']
+const routes=['#64dfbc','#89d2fe','#bb99ff','#70caff']
+const seq=(n,fn)=>Array.from({length:n},(_,i)=>fn(i)).join('')
+const dot=(x,y,r,c)=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+c+'"/>'
+const group=(x,y,s,body)=>'<g transform="translate('+x+' '+y+') scale('+s+')">'+body+'</g>'
+const path=(d,c,w,fill='none',extra='')=>'<path d="'+d+'" stroke="'+c+'" stroke-width="'+w+'" fill="'+fill+'" '+extra+'/>'
+function pin(x,y,c,selected,j){
+const sign=grants[j]?'M-6 0l4 4 8-9':'M-5 -5L5 5M5 -5L-5 5'
+return group(x,y,selected?1.18:.85,'<g data-pick="'+j+'">'+(selected?'<g class="beacon">'+dot(0,0,31,c+'35')+dot(0,0,22,c+'60')+'</g>':'')+dot(0,0,16,'#0e2031')+path('M0 -13L11 -9V0Q10 8 0 13Q-10 8 -11 0V-9Z',c,1.8)+path(sign,c,2.5,'none','stroke-linecap="round"')+dot(0,0,25,'transparent')+'</g>')
+}
+function terrain(i){
+const mountain=(x,t)=>199+t*3.1-(145*Math.exp(-(((x-625+t*1.1)/140)**2))+52*Math.exp(-(((x-318)/100)**2)))*(1-t/65)+Math.sin(x/47+t*.12)*14
+return seq(58,t=>path('M'+seq(99,n=>n*9+','+mountain(n*9,t).toFixed(1)+' '),'hsl('+(185-t*.4)+' 74% '+(65-t*.65)+'%)',.9,'none','opacity=".72"'))+seq(4,j=>{
+const x=[266,638,482,755][j],y=mountain(x,[31,17,29,30][j])
+return path('M60 305 C290 365 '+(x-120)+' '+(y+32)+' '+x+' '+y+'v-41',colors[j],i===j?3:1.2,'none',(i===j?'':'opacity=".36"')+(grants[j]?'':' stroke-dasharray="7 6"'))+dot(x,y,4,colors[j])+pin(x,y-41,colors[j],i===j,j)
+})
+}
+function prism(x,y,w,h,palette){
+const [top,side,shade]=palette
+return group(x,y,1,path('M-'+w+' 0L0 '+w*.5+'v'+h+'L-'+w+' '+h+'Z','none',0,side)+path('M'+w+' 0L0 '+w*.5+'v'+h+'L'+w+' '+h+'Z','none',0,shade)+path('M-'+w+' 0L0 -'+w*.5+'L'+w+' 0L0 '+w*.5+'Z','#ffffff80',1,top))
+}
+function city(i){
+return seq(25,j=>path('M'+(j*45-150)+' 374l690 -345M'+(j*45-150)+' 20l680 340','#193f3720',.8))+seq(4,j=>{
+const x=[588,441,735,588][j],y=[138,203,203,277][j],h=[60,44,56,35][j]+(i===j?18:0),c=grants[j]?['#007e69','#277287','#7357ac','#1655bd'][j]:'#db4923'
+return path('M'+(x-343)+' '+(y+162)+'l343 -162',c,i===j?8:3,'none',grants[j]?'':'stroke-dasharray="14 8"')+'<g data-pick="'+j+'">'+prism(x,y-10,81,12,['#fffdf5','#aca999','#7b8276'])+seq(3,n=>prism(x-32+n*30,y-17-h*(n===1?1:.62),22,h*(n===1?1:.62),[n===1?c:'#fefbf3',n===1?c:'#a4b9b3','#24484a']))+pin(x,y-h-23,colors[j],i===j,j)+'</g>'
+})
+}
+function orbit(i){
+return seq(8,j=>'<ellipse cx="440" cy="189" rx="'+(212+j*22)+'" ry="'+(50+j*8)+'" transform="rotate(-18 440 189)" fill="none" stroke="#dc96fa" opacity=".17"/>')+dot(440,189,125,'#26112f')+group(440,189,1,seq(180,j=>{
+const a=j*Math.PI/90,v=15+11*Math.sin(7*a+i)+5*Math.sin(13*a)+7*Math.cos(a*4)
+return path('M0 126v'+v,'hsl('+(268+j*.63)+' 100% 78%)',2.6,'none','transform="rotate('+2*j+')"')
+})+seq(4,j=>{const a=(j-.5)*Math.PI/2;return pin(132*Math.cos(a),132*Math.sin(a),colors[j],i===j,j)}))
+}
+function ice(i){
+return seq(4,j=>{
+const x=[585,436,734,585][j],y=[112,192,192,268][j],z=y-(i===j?54:15)
+const p=!grants[j]?['#ffb490','#fa624a','#bf354a']:['#f5fcff','#89bafc','#426bdb']
+return '<g data-pick="'+j+'">'+prism(x,y,135,20,['#9bbaff','#668bdc','#3d62ba'])+prism(x,z,126,28,p)+group(x,z,1,'<g transform="matrix(1 .5 -1 .5 0 0)">'+seq(9,n=>'<circle r="'+(17+n*6)+'" fill="none" stroke="'+p[2]+'" opacity=".32"/>')+'</g>')+pin(x,z,colors[j],i===j,j)+'</g>'
+})
+}
+function flow(i){
+const ends=[70,149,228,307]
+return seq(35,j=>path('M0 '+(195+j*4)+'Q280 '+(92+j*7)+' 440 '+(239+j*3)+'T900 '+(210+j*5),'#84aafb26',1))+seq(4,j=>{
+const y=ends[j],c=colors[j],k=165+j*20
+const d='M-10 '+k+'H284Q320 '+k+' 360 '+(k+(y-k)*.4)+'L498 '+y+'H'+(grants[j]?896:704)
+return '<g data-pick="'+j+'">'+path(d,c,18,'none','opacity="'+(i===j?.19:.035)+'"')+path(d,c,i===j?6:2.5)+dot(520,y,9,c)+dot(520,y,5,'#132436')+pin(704,y,c,i===j,j)+'<text x="530" y="'+(y-16)+'" font-size="24" font-weight="600" fill="'+c+'">'+names[j]+'</text></g>'
+})
+}
+const initWarp=[true,true,false,true]
+const connected=initWarp.slice()
+let warpMode=true
+const icons=[
+ 'M-12 -15H12V15H-12Z M-2 11H2',
+ 'M-17 -10L-10 11L0 -6L10 11L17 -10',
+ 'M0 -16L14 -11V0Q14 11 0 17Q-14 11 -14 0V-11Z M-6 -1L-1 5L7 -5',
+ 'M-14 -12H14V12H-14Z M-14 -5H14 M-9 -9H-8',
+ 'M-15 -12H15V8H-15Z M-18 13H18',
+ 'M0 -16Q1 -2 14 0Q1 2 0 16Q-1 2 -14 0Q-1 -2 0 -16Z M12 -16V-8 M8 -12H16',
+ 'M-15 -12H15V12H-15Z M-10 -5L-5 0L-10 5 M0 6H8',
+ 'M-14 -13H14V-2H-14Z M-14 3H14V14H-14Z M-10 -8H-7M-10 8H-7'
+]
+function icon(n,c,s=1){
+ return group(0,0,s,path(icons[n],c,2.4,'none','stroke-linejoin="round" stroke-linecap="round"'))
+}
+function connectionMap(i,harbor,admitted){
+ const live=connected[i]
+ const targetIcon={'Apps':3,'AI-modeller':5,'Maskiner':6,'Tjenester':7}
+ const symbols=[platformList.indexOf(platforms[i])<3?0:4,1,2,targetIcon[targetsCatalog[probes[i]].kind]]
+ const x=[110,330,550,770], y=harbor?[161,121,160,119]:[122,122,122,122]
+ const green=harbor?'#66fbd3':'#7edaff',warn='#ff9f66',idle='#788fa2'
+ const shades=[green,live?green:warn,admitted?green:warn,admitted?green:idle]
+ let art=harbor?
+  seq(41,j=>path('M'+seq(99,n=>{
+   const u=n*9,v=63+j*4.6+Math.sin(u/39+j/17)*10-(1-j/44)*(50*Math.exp(-(((u-200)/90)**2))+74*Math.exp(-(((u-641)/95)**2)))
+   return u+','+v.toFixed(1)+' '
+  }),'#50dadb',.85,'none','opacity="'+(.41-j*.008)+'"')):
+  seq(30,j=>path('M-10 '+(10+j*6.8)+'C280 '+(250-j*6)+' 549 '+(-110+j*9)+' 890 '+(159-j*3.1),'#81baff24',1))
+ for(let n=0;n<3;n++){
+   const active=[live,live,admitted][n]
+   const c=active?green:idle
+   const d='M'+x[n]+' '+y[n]+'C'+(x[n]+85)+' '+y[n]+' '+(x[n+1]-85)+' '+y[n+1]+' '+x[n+1]+' '+y[n+1]
+   if(active){
+     art+=path(d,c,22,'none','opacity=".1"')+path(d,c,7,'none','opacity=".25"')+path(d,c,2.5)+path(d,'#f1ffff',4,'none','class="moving" stroke-linecap="round"')
+   }else{
+     art+=path(d,c,2.5,'none','stroke-dasharray="6 8"')
+     if(n===(live?2:0)) art+=group(x[n]+110,(y[n]+y[n+1])/2,1,dot(0,0,15,'#632d21')+path('M-5 -5L5 5M5 -5L-5 5',warn,3))
+   }
+ }
+ return art+seq(4,n=>{
+   const c=shades[n],u=x[n],v=y[n]
+   if(harbor){
+     return prism(u,v,79,16,['#29535d','#183b49','#0b2836'])+
+       prism(u,v-5,67,6,['#93b7b7','#6e9a9e','#307878'])+
+       seq(3,j=>{
+         const h=[30,57,23][j],a=u+(j-1)*26,b=v-10-h+(j===1?-8:0)
+         return prism(a,b,18,h,[j===1?c:'#ccedea',j===1?c:'#76a2a3','#215164'])+
+           seq(Math.floor(h/10),m=>path('M'+(a+5)+' '+(b+11+m*9)+'l9 -4',c,2))
+       })+group(u,v-88,.94,dot(0,0,22,'#061b27')+icon(symbols[n],c,.85))
+   }
+   return group(u,v,1,seq(3,j=>'<circle r="'+(45+j*10)+'" fill="none" stroke="'+c+'" opacity="'+(.43-j*.15)+'"/>')+
+    dot(0,0,40,'#0b172a')+dot(0,0,37,c+'24')+icon(symbols[n],c,1.25)+
+    (n===1&&live?'<g class="beacon">'+dot(0,-52,8,c)+'</g>':''))
+ })
+}
+function accessHarbor(i){
+ const bg=seq(48,j=>path('M'+seq(100,n=>{
+   let x=n*9
+   return x+','+(170+4*j+Math.sin(x/54+j*.1)*18-(1-j/48)*125*Math.exp(-(((x-580)/187)**2))).toFixed(1)+' '
+ }),'#52edca',1,'none','opacity="'+(.47-j*.008)+'"'))
+ return bg+city(i).replaceAll('#193f3720','#75bcd01a')
+}
+function warpControls(){
+ const d=activeDevice,u=owners[d],r=probes[d]
+ page.innerHTML='<div class="probe-select">'+
+ '<label>Enhed<select id="choose-device">'+devices.map((name,i)=>'<option value="'+i+'" '+(i===d?'selected':'')+'>'+h(name)+' · '+h(personLabel(owners[i]))+'</option>').join('')+'</select></label>'+
+ '<label>Test adgang til<select id="choose-test">'+choices(targetsCatalog,r)+'</select></label>'+
+ '<div class="actionbar">'+newLink()+'</div></div>'
+ byId('choose-device').onchange=e=>{activeDevice=Number(e.target.value);draw();byId('choose-device').focus({preventScroll:true})}
+ byId('choose-test').onchange=e=>{probes[d]=Number(e.target.value);draw();byId('choose-test').focus({preventScroll:true})}
+ bottom.innerHTML='<div class="actionbar after-probe">'+newLink()+'</div><div class="endlinks">'+relationLink(subjectIndex('d'+d),'','Adgang fra '+devices[d])+relationLink(subjectIndex('p'+u),'','Adgang for '+personLabel(u))+relationLink('',r,'Hvem har adgang?')+'</div>'+
+ '<details class="extra"><summary>Alle enheder · '+devices.length+'</summary>'+list(devices.map((name,i)=>item(h(name)+' · '+h(personLabel(owners[i])),platforms[i]+' · '+(connected[i]?'WARP forbundet':'WARP afbrudt')+' · '+(approved[i]?'Godkendt':'Ikke godkendt'),deviceLink(i,'Vis enhed'))).join(''))+'</details>'+
+ related('apps','access','logs')
+}
+function drawWarp(el,d,harbor){
+ const u=owners[d],r=probes[d],t=targetsCatalog[r],live=connected[d]
+ const result=deviceResult(d,r),allowed=result.ok
+ const total=connected.filter(Boolean).length
+ const explanation=(!live?'Slå WARP til for at teste forbindelsen.':!result.sources.length?'Ingen regel giver adgang.':!allowed?'Enheden skal godkendes.':t.action+' · '+result.sources.join(' og '))+
+   (allowed&&t.limit?' '+t.limit:'')
+ const title=live?(allowed?'Adgang til '+t.name:'Adgang afvist'):'WARP er afbrudt'
+ el.querySelector('.copy').innerHTML='<small>WARP · '+total+' af '+devices.length+' forbundet</small><h2>'+title+'</h2><p>'+h(personLabel(u))+' · '+h(devices[d])+' · '+t.detail+'</p>'
+ el.querySelector('.stage svg').setAttribute('viewBox','0 0 880 232')
+ el.querySelector('.stage svg').innerHTML=connectionMap(d,harbor,allowed)
+ const kind={'Apps':'App','AI-modeller':'AI-model','Maskiner':'Maskine','Tjenester':'Tjeneste'}[t.kind]
+ const status=[approved[d]?'Godkendt':'Afventer',live?'Forbundet':'Afbrudt',live?outcome(allowed):'Afventer',allowed?'Åben':'Lukket']
+ const passed=[approved[d],live,allowed,allowed]
+ el.querySelector('.stops').innerHTML=[platforms[d],'WARP','Regler',kind].map((label,n)=>'<div>'+label+'<span class="'+(passed[n]?'good':'stop')+'">'+status[n]+'</span></div>').join('')
+ el.querySelector('.portrait').innerHTML='<svg viewBox="-20 -20 40 40" aria-hidden="true">'+icon(2,allowed?'#77f3cc':'#ffb181')+'</svg>'
+ el.querySelector('.verdict').innerHTML='<strong>'+t.name+' · <span class="'+(allowed?'':'denied')+'">'+(live?result.why:'WARP afbrudt')+'</span></strong><span class="reason">'+explanation+'</span>'
+ el.querySelector('.warp-switch').checked=live
+ el.querySelector('.approval').checked=approved[d]
+ el.querySelector('.approval').setAttribute('aria-label','Simulér godkendelse af '+devices[d])
+}
+
+let current=1
+const panels=[...root.querySelectorAll('.studio')]
+const mark='<svg aria-hidden="true" width="23" height="26" viewBox="0 0 24 26" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2 22 6v7q0 6-10 11Q2 19 2 13V6Z"/><path d="M7 12l4 4 6-7"/></svg>'
+function draw(){
+byId('note').textContent=''
+names.forEach((_,j)=>grants[j]=permitted(j))
+grants.forEach((g,j)=>colors[j]=g?routes[j]:'#ff9965')
+renderModule()
+if(root.hidden)return
+const n=grants.filter(Boolean).length
+const i=current,ok=grants[i],decision=ok?'Tilladt':'Afvist'
+const count=(4-n)+' afvist'
+const who=people[i].split(' ')[0]
+const message=reason(i)
+const headings=[
+['Cloudflare Access',n+' af 4 tilladt',count+' · 4 apps'],
+['Adgangskort','Fire porte',n+' tilladt · '+count],
+[names[i],decision,who+' · '+devices[i]],
+['Access',n+' af 4 <br>tilladt','Enhed · '+devices[i]],
+['Adgangsforsøg','Fra bruger til app',n+' tilladt · '+count]]
+panels.forEach((el,k)=>{
+if(el.parentElement.hidden)return
+el.classList.toggle('warping',warpMode)
+el.querySelector('.stops').hidden=!warpMode
+el.querySelector('.warp-switch').checked=connected[i]
+el.querySelector('header span').textContent='Demo'
+el.querySelector('.module').textContent=warpMode?'WARP':'Zero Trust'
+el.querySelector('nav').hidden=warpMode
+el.querySelector('nav').setAttribute('aria-label',warpMode?'Vælg WARP-enhed':'Vælg adgangsforsøg')
+el.querySelector('.approval').setAttribute('aria-label','Simulér godkendt enhed for '+people[i])
+if(warpMode){
+ drawWarp(el,activeDevice,k===5)
+ return
+}
+el.querySelector('.stage svg').setAttribute('viewBox','0 0 880 378')
+const h=headings[k]||['Adgangskort','Nordhavnen',n+' tilladt · '+count]
+el.querySelector('header span').textContent='Demo'
+el.querySelector('.copy').innerHTML='<small>'+h[0]+'</small><h2>'+h[1]+'</h2><p>'+h[2]+'</p>'
+el.querySelector('.stage svg').innerHTML=[terrain,city,orbit,ice,flow,accessHarbor][k](i)
+el.querySelectorAll('button').forEach((b,j)=>{
+b.setAttribute('aria-pressed',String(j===i))
+b.style.setProperty('--route',colors[j])
+b.style.setProperty('--sel',grants[j]?'var(--a)':'var(--b)')
+b.classList.toggle('blocked',!grants[j])
+b.innerHTML=names[j]+'<small>'+people[j].split(' ')[0]+' · '+(grants[j]?'Tilladt':'Afvist')+'</small>'
+})
+el.querySelector('.portrait').textContent=people[i].split(' ').map(s=>s[0]).join('')
+el.querySelector('.verdict').innerHTML='<strong>'+people[i]+' → '+names[i]+' · <span class="'+(ok?'':'denied')+'">'+decision+'</span></strong><span class="reason">'+message+'</span><div class="proof"><span><em>✓</em> '+teams[i]+'</span><span><em>✓</em> MFA</span><span>'+devices[i]+' · '+(approved[i]?'Godkendt':'Ikke godkendt')+'</span><span>WARP · '+(connected[i]?'Til':'Fra')+'</span></div>'
+el.querySelector('.approval').checked=approved[i]
+
+})
+}
+panels.forEach((el,k)=>{
+el.setAttribute('aria-label',el.parentElement.dataset.variant)
+el.innerHTML='<header><b>'+mark+'FlareControl</b><div class="module">Zero Trust</div> <span>Demo</span></header><div class="stage"><svg viewBox="0 0 880 378" aria-hidden="true" preserveAspectRatio="'+(k===2?'xMidYMid meet':'none')+'"></svg><div class="copy"></div></div><div class="stops" hidden></div><nav aria-label="Vælg adgangsforsøg">'+seq(4,j=>'<button data-id="'+j+'">'+names[j]+'<small></small></button>')+'</nav><footer><div class="identity"><div class="portrait" aria-hidden="true"></div><div class="verdict" aria-live="polite"></div></div><div class="simulation"><small>Simulering</small><label><input class="warp-switch" type="checkbox" role="switch">WARP</label><label><input class="approval" type="checkbox" role="switch">Godkendt enhed</label></div></footer>'
+el.addEventListener('click',e=>{
+const target=e.target.closest('[data-id],[data-pick]')
+if(!target)return
+current=Number(target.dataset.id??target.dataset.pick)
+draw()
+})
+el.querySelector('.warp-switch').onchange=e=>{connected[warpMode?activeDevice:current]=e.target.checked;draw()}
+el.querySelector('.approval').onchange=e=>{approved[warpMode?activeDevice:current]=e.target.checked;draw()}
+})
+const byId=id=>document.getElementById(id)
+const designs=byId('designs'),page=byId('page'),bottom=byId('switcher'),editor=byId('editor')
+const groups=[
+ ['Indsigt',['overview','apps','analytics','logs']],
+ ['Forbindelser',['domains','dns','tunnels','tls','speed','balance']],
+ ['Zero Trust',['access','warp','gateway']],
+ ['Beskyttelse',['waf','bots','mail']],
+ ['Udvikling',['workers','storage','ai']],
+ ['Konto',['admin','usage']]
+]
+const labels={
+ relations:'Adgang',machines:'Maskiner',services:'Tjenester',overview:'Overblik',apps:'Applikationer',analytics:'Analytics',logs:'Logs',
+ domains:'Domæner',dns:'DNS',tunnels:'Tunneler',tls:'SSL/TLS',speed:'Ydelse og cache',balance:'Load Balancing',
+ access:'Access',warp:'Enheder · WARP',new:'Tilføj enhed',gateway:'Gateway',waf:'Firewall og WAF',bots:'Bot Management',mail:'E-mail',
+ workers:'Workers og Pages',storage:'Lagring',ai:'AI-modeller',admin:'Administration',usage:'Forbrug'
+}
+const link=(id,text=labels[id])=>'<a href="#'+id+'">'+text+'</a>'
+const menu=byId('menu-btn')
+function closeMenu(){menu.setAttribute('aria-expanded','false');byId('rail').scrollTop=0}
+menu.onclick=()=>{menu.setAttribute('aria-expanded',String(menu.getAttribute('aria-expanded')!=='true'))}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&menu.getAttribute('aria-expanded')==='true'){closeMenu();menu.focus()}})
+const hosts=['atlas','rapporter','wiki','hjem'].map(h=>h+'.example.org')
+const tunnels=['Public','Corp','Corp','Private']
+const uniqueTunnels=[...new Set(tunnels)]
+const initialPolicy=()=>[{title:'Redaktion',device:true},{title:'Medarbejdere',device:true},{title:'Privat',device:true}]
+let policies=initialPolicy(),refs=[0,1,1,2],historyLog=[],selected=4,view='overview'
+const members=id=>names.map((_,j)=>j).filter(j=>refs[j]===id)
+// Access simulation. A direct assignment never changes the inherited policy.
+const targetsCatalog=names.map((name,i)=>({name,kind:'Apps',action:'Åbn appen',detail:hosts[i],control:'Access'})).concat([
+ {name:'Skriveassistent',kind:'AI-modeller',action:'Send forespørgsler',detail:'Tekstmodel · API',control:'Modelproxy',limit:'Ingen adgang til nøgler, træning eller andre modeller.'},
+ {name:'Vektorsøgning',kind:'AI-modeller',action:'Opret tekstvektorer',detail:'Embedding-model · API',control:'Modelproxy',limit:'Ingen adgang til dokumenter eller modeladministration.'},
+ {name:'Analyse',kind:'Maskiner',action:'Nå SSH-porten',detail:'Linux · TCP 22',control:'Privat rute',limit:'SSH-login kræver fortsat en konto på maskinen. Ingen administratorrettigheder.'},
+ {name:'Kontor',kind:'Maskiner',action:'Nå fjernskrivebord',detail:'Windows · TCP 3389',control:'Privat rute',limit:'Windows-login og lokale rettigheder kræves stadig.'},
+ {name:'Lager',kind:'Tjenester',action:'Nå databasen',detail:'PostgreSQL · TCP 5432',control:'Privat rute',limit:'Databasen afgør selv, hvilke tabeller kontoen må læse eller ændre.'},
+ {name:'Målinger',kind:'Tjenester',action:'Læs status',detail:'Overvågning · HTTPS',control:'API-proxy',limit:'Ingen ændring eller sletning af målinger.'}
+])
+const kinds=[...new Set(targetsCatalog.map(t=>t.kind))]
+// Resource rules and device checks use the same evaluator in preview and after saving.
+const h=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const emails=['ida','maja','emil','noah'].map(s=>s+'@example.org')
+const owners=people.map((_,i)=>i)
+const platforms=['Mac','iPad','Windows','iPhone']
+const probes=names.map((_,i)=>i)
+let activeDevice=1
+const personLabel=u=>people.filter(name=>name.toLowerCase()===people[u].toLowerCase()).length>1?people[u]+' ('+emails[u]+')':people[u]
+const personEntry=u=>({get name(){return personLabel(u)},kind:'Personer',users:[u],key:'p'+u,scope:'Personens godkendte enheder'})
+const deviceEntry=d=>({get name(){return personLabel(owners[d])+' · '+devices[d]},kind:'Enheder',users:[owners[d]],device:d,key:'d'+d,scope:'Kun denne person på den valgte enhed'})
+const subjects=[
+ ...people.map((_,i)=>personEntry(i)),
+ ...devices.map((_,d)=>deviceEntry(d)),
+ {name:'Medarbejdere',kind:'Grupper',users:[0,1,2],key:'g0',scope:'Alle gruppens medlemmer på godkendte enheder'},
+ {name:'Drift',kind:'Grupper',users:[0,2],key:'g1',scope:'Alle gruppens medlemmer på godkendte enheder'}
+]
+const baseSubjects=subjects.length
+const subjectIndex=key=>subjects.findIndex(s=>s.key===key)
+const memberOf=u=>subjects.filter(s=>s.kind==='Grupper'&&s.users.includes(u))
+const devicesOf=u=>owners.flatMap((owner,d)=>owner===u?[d]:[])
+const devicesFor=s=>s.device===undefined?s.users.flatMap(devicesOf):[s.device]
+const initialEdges=['g1:9','p0:4','d2:6']
+let edges=new Set(initialEdges),draft=new Map(),side='subject',subject=0,resource=0,category='Alle'
+const edgeKey=(s,r)=>subjects[s].key+':'+r
+const projected=()=>{const result=new Set(edges);for(const [k,v] of draft)v?result.add(k):result.delete(k);return result}
+function deviceResult(d,r,set=edges,state={},needsDevice=r<names.length?policies[refs[r]].device:true){
+ const user=state.user??owners[d],online=state.online??connected[d],trusted=state.trusted??approved[d]
+ const groups=state.groups??memberOf(user)
+ const inherited=r<names.length&&r===user
+ const sources=[]
+ if(inherited)sources.push('Politik · '+policies[refs[r]].title)
+ for(const g of groups)if(set.has(g.key+':'+r))sources.push('Gruppen '+g.name)
+ if(set.has('p'+user+':'+r))sources.push('Personlig regel')
+ if(set.has('d'+d+':'+r))sources.push('Enhedsregel')
+ const accepted=(inherited&&!needsDevice)||(sources.length>0&&trusted)
+ const ok=online&&accepted
+ const why=!sources.length?'Ingen adgang':!online?'WARP afbrudt':!accepted?'Enhed ikke godkendt':'Tilladt'
+ return {ok,why,sources}
+}
+function accessResult(user,r,set=edges,device){
+ const attempts=(device===undefined?devicesOf(user):[device]).map(d=>deviceResult(d,r,set))
+ const result=attempts.find(a=>a.ok)||attempts.find(a=>a.sources.length)||attempts[0]
+ if(attempts.length===1)return result
+ const count=attempts.filter(a=>a.ok).length
+ const why=count?count+' af '+attempts.length+' enheder tilladt':result.why
+ return {...result,why,sources:[...new Set(attempts.flatMap(a=>a.sources))]}
+}
+const permitted=(j,required=policies[refs[j]].device)=>deviceResult(j,j,edges,{},required).ok
+const relationLink=(s,r,text)=>'<a href="#relations" data-subject="'+s+'" data-resource="'+r+'">'+h(text)+'</a>'
+const deviceLink=(d,text)=>'<a href="#warp" data-device="'+d+'">'+h(text)+'</a>'
+const newLink=(owner='',target='')=>'<a class="primary" data-new="'+owner+'" data-for="'+target+'" href="#new">Tilføj enhed</a>'
+
+const core=['overview','relations','warp','apps','ai','machines','services']
+const sections=byId('sections')
+sections.innerHTML='<input id="find" class="lookup" placeholder="Søg person, app …" type="search" aria-label="Søg i hele demoen"><div class="all" id="matches" hidden></div><div id="browse"><div class="core">'+core.map(k=>link(k)).join('')+'</div>'+groups.map(([label,ids])=>'<details><summary>'+label+'</summary>'+ids.filter(k=>!core.includes(k)).map(k=>link(k)).join('')+'</details>').join('')+'</div>'
+const search=byId('find')
+const searchIndex=()=>[
+ ...Object.keys(labels).map(id=>[labels[id]+(id==='new'?' bruger klient tilmeld opret':''),link(id)]),
+ ...subjects.map((s,i)=>[s.name+' '+(s.kind==='Personer'?emails[s.users[0]]:''),relationLink(i,'',s.name)]),
+ ...targetsCatalog.map((r,i)=>[r.name+' '+r.detail,relationLink('',i,r.name+' · '+r.kind)])
+]
+function filterMenu(){
+ const q=search.value.toLocaleLowerCase().trim()
+ byId('browse').hidden=!!q
+ byId('matches').hidden=!q
+ byId('matches').innerHTML=searchIndex().filter(([name])=>name.toLocaleLowerCase().includes(q)).map(([,html])=>html).join('')||'<p class="sub">Ingen resultater</p>'
+}
+search.oninput=filterMenu
+const outcome=val=>val?'Tilladt':'Afvist'
+function reason(j){
+ if(!connected[j])return 'WARP er afbrudt. Denne app kræver en WARP-forbindelse.'
+ if(!permitted(j))return devices[j]+' er ikke godkendt til '+names[j]+'.'
+ return policies[refs[j]].device?'Alle krav er opfyldt.':'Denne politik kræver ikke en godkendt enhed.'
+}
+function item(title,description,actions=''){
+ return '<div class="item"><div><strong>'+title+'</strong><p class="sub">'+description+'</p></div>'+(actions?'<div class="actionbar">'+actions+'</div>':'')+'</div>'
+}
+function list(content){return '<div class="resource">'+content+'</div>'}
+function title(text){return '<h2 class="start">'+text+'</h2>'}
+function related(...ids){
+ return '<details class="extra"><summary>Relaterede funktioner</summary><nav class="endlinks" aria-label="Relaterede funktioner">'+ids.map(id=>link(id)).join('')+'</nav></details>'
+}
+function apps(){
+ return '<div class="apps">'+seq(4,j=>'<button class="appbtn" data-app="'+j+'" aria-pressed="'+(j===current)+'">'+names[j]+'<small>'+people[j].split(' ')[0]+' · '+outcome(grants[j])+'</small></button>')+'</div>'
+}
+function appLink(j){return '<a data-target="'+j+'" href="#apps">'+names[j]+'</a>'}
+function policyCard(){
+ const id=refs[current],p=policies[id],affected=members(id)
+ return '<div class="summary"><div><h2>'+names[current]+'</h2><p class="sub">'+people.filter((_,u)=>accessResult(u,current).ok).length+' af '+people.length+' testpersoner har adgang</p></div><div class="actionbar">'+relationLink('',current,'Hvem har adgang?')+'</div></div><details class="extra"><summary>Politik · '+p.title+'</summary>'+list(item(p.title,'Bruges af '+affected.map(j=>names[j]).join(' og ')+' · MFA · WARP'+(p.device?' · Godkendt enhed':''),'<button data-edit>Redigér politik</button>'))+'</details>'
+}
+const requests=[12240,3800,8140,1270]
+const totalRequests=requests.reduce((sum,n)=>sum+n,0)
+const fmt=n=>n.toLocaleString('da-DK')
+const catalogue={
+ domains:['Registrering og zoner',[['example.org','Aktiv zone · 4 appnavne'],['DNSSEC','Aktiv for example.org'],['Automatisk fornyelse','Slået til · 12. juni 2027']],['dns','tls','mail']],
+ tls:['Certifikater og kryptering',[['*.example.org','Aktivt certifikat · Dækker alle fire apps'],['Forbindelse til oprindelsesserver','Fuld kryptering med certifikatkontrol'],['Minimumsversion','TLS 1.2']],['domains','tunnels']],
+ speed:['Indholdslevering',[['Atlas · Statiske billeder','Cache i 24 timer'],['Wiki · Offentlige skrifttyper','Cache i 7 dage'],['Rapporter · Personlige svar','Ingen cache']],['analytics','balance']],
+ balance:['Fordeling og helbredstjek',[['Atlas · Oprindelsespulje','2 af 2 servere svarer'],['Nord','60 % vægt · 35 ms'],['Vest','40 % vægt · 46 ms']],['tunnels','analytics']],
+ gateway:['Udgående trafik fra enheder',[['DNS · Skadelige domæner','Blokér · 12 hændelser i dag'],['HTTP · Arbejdsapps','Tillad · Medarbejdere'],['Netværk · Ekstern SSH','Blokér · 2 hændelser i dag']],['warp','logs']],
+ waf:['Indgående webtrafik',[['Beskyttelse af login','Begræns gentagne forsøg · 14 hændelser'],['Administrerede regler','Aktive på example.org'],['Bottrafik','Se klassifikationer under Bot Management']],['bots','logs','analytics']],
+ bots:['Automatiseret trafik',[['Verificerede robotter','312 forespørgsler i dag'],['Sandsynlige robotter','86 forespørgsler i dag'],['Regler for bottrafik','Styres i Firewall og WAF']],['waf','analytics']],
+ mail:['Videresendelse og mailsikkerhed',[['kontakt@example.org','Videresendes til redaktionen'],['drift@example.org','Videresendes til driftsteamet'],['MX og SPF','Administreres af mailopsætningen']],['dns','domains']],
+ workers:['Udgivelser og domæner',[['atlas-images · Worker','Version 14 · Tilknyttet Atlas'],['wiki-docs · Pages','Produktion · Seneste udgivelse kl. 12.18'],['Bindings','R2 til billeder · D1 til søgeindeks']],['storage','logs']],
+ storage:['Data til apps',[['R2 · atlas-media','18,4 GB · Billeder'],['D1 · wiki-index','241 MB · Søgeindeks'],['KV · settings','42 nøgler'],['Durable Objects · status','6 aktive objekter']],['workers','usage']],
+ ai:['Modeller og søgning',[['AI Gateway · wiki','152 kald i dag'],['Workers AI','Tekstbehandling · 2 modeller'],['Vectorize · wiki-search','4.220 vektorer']],['usage','workers']],
+ admin:['Medlemmer og rettigheder',[['Konto · Demo','1 ejer · 3 læsere'],['API-tokens','Ingen tilsluttet i demoen'],['Access-grupper','Appadgang administreres separat fra kontoroller']],['access','logs']],
+ usage:['Forbrug i denne måned',[['Workers','84.230 kald'],['R2 · atlas-media','18,4 GB'],['AI Gateway','2.417 kald'],['Estimeret pris','Intet faktureringsgrundlag i demoen']],['storage','workers','ai']]
+}
+const choices=(items,chosen)=>[...new Set(items.map(x=>x.kind))].map(kind=>'<optgroup label="'+kind+'">'+items.map((x,j)=>x.kind!==kind?'':'<option value="'+j+'" '+(chosen===j?'selected':'')+'>'+h(x.name)+'</option>').join('')+'</optgroup>').join('')
+function scene(label,main,caption){
+ let art=selected===5?
+ seq(23,j=>path('M0 '+(62+j*4)+'Q65 '+(12+j*4)+' 163 '+(67+j*3)+'T330 '+(40+j*4),'#71efd93a',.9))+
+ path('M60 92L155 58L247 98','#6df9d3',2)+
+ [58,155,250].map((x,j)=>{
+   const y=j===1?70:98
+   return prism(x,y,44,9,['#419593','#226267','#153c49'])+
+    prism(x+5,y-37,16,36,['#cefff0','#47bfa8','#287176'])+
+    prism(x-14,y-19,12,24,['#e7fff8','#8ccfcd','#3a8690'])
+ }).join(''):
+ seq(20,j=>path('M0 '+(15+j*6)+'C95 '+(100-j*5)+' 182 '+(7+j*6)+' 320 '+(37+j*3),'#9bb2ff2d',1))+
+ [35,74,113].map((y,j)=>{
+   const d='M0 74H54Q85 74 119 '+y+'H325'
+   return path(d,routes[j],3)+path(d,'#eefaff',3,'none','class="moving"')+dot(205+j*17,y,9,routes[j])+dot(205+j*17,y,4,'#0d192b')
+ }).join('')
+ return '<div class="scene"><div class="info"><span class="kicker">'+label+'</span><h2>'+main+'</h2><p class="sub">'+caption+'</p></div><svg viewBox="0 0 310 150" aria-hidden="true">'+art+'</svg></div>'
+}
+function pairFor(j){return side==='subject'?[subject,j]:[j,resource]}
+function directLabel(s,r){
+ const users=subjects[s].users,results=users.map(u=>accessResult(u,r,edges,subjects[s].device))
+ const ok=results.filter(a=>a.ok).length
+ const state=users.length===1?results[0].why:ok===users.length?'Tilladt':users.length>1?ok+' af '+users.length+' tilladt':results[0].why
+ return '<span class="status '+(ok===users.length?'ready':results.some(a=>a.sources.length)?'warn':'')+'">'+state+'</span>'
+}
+function renderRelations(){
+ const forward=side==='subject',origin=forward?subjects[subject]:targetsCatalog[resource]
+ const options=forward?targetsCatalog:subjects
+ const types=forward?kinds:['Personer','Enheder','Grupper']
+ const count=forward?targetsCatalog.filter((t,r)=>origin.users.every(u=>accessResult(u,r,edges,origin.device).ok)).length:people.filter((p,u)=>accessResult(u,resource).ok).length
+ const total=forward?targetsCatalog.length:people.length
+ const summary=forward?'Adgang til '+count+' af '+total:count+' af '+total+' har adgang'
+ const rows=options.map((entry,j)=>{
+   const [s,r]=pairFor(j),key=edgeKey(s,r)
+   const source=accessResult(subjects[s].users[0],r,edges,subjects[s].device)
+   const info=forward?entry.action:entry.scope
+   const other=subjects[s].users.length===1&&!edges.has(key)&&source.sources.length?' · '+source.sources.join(', '):''
+   return '<div class="relation" data-kind="'+entry.kind+'" '+(category!=='Alle'&&category!==entry.kind?'hidden':'')+'><label><input type="checkbox" data-edge="'+key+'" '+((draft.get(key)??edges.has(key))?'checked':'')+'><span><b>'+h(entry.name)+'</b><small>'+info+other+'</small></span>'+directLabel(s,r)+'</label></div>'
+ }).join('')
+ const selectedId=forward?subject:resource
+ const active=forward?devicesFor(origin):[]
+ const desc=forward?origin.scope+'. '+(origin.users.length>1?'Viser fælles adgang for '+origin.users.length+' personer.':active.map(d=>h(devices[d])+' · '+(connected[d]?'WARP forbundet':'WARP afbrudt')).join(' / ')):origin.action+' · '+origin.detail
+ const add=newLink(forward&&origin.users.length===1?origin.users[0]:'',forward?'':resource)
+ page.innerHTML='<div class="targets"><label>Start med<select id="direction"><option value="subject">Person, enhed eller gruppe</option><option value="resource" '+(!forward?'selected':'')+'>App, model, maskine eller tjeneste</option></select></label><label>'+(forward?'Hvem?':'Hvad?')+'<select id="origin">'+choices(forward?subjects:targetsCatalog,selectedId)+'</select></label></div>'+
+ scene(h(origin.name),summary,desc)+
+ '<div class="sectionHead"><h2 class="relation-title">'+(forward?'Hvad må '+(origin.kind==='Personer'?h(origin.name.split(' ')[0]):origin.kind==='Grupper'?'gruppen':'enheden')+' bruge?':'Hvem må bruge det?')+'</h2><div class="actionbar">'+add+'</div></div>'+
+ '<p class="sub">Markér direkte adgang. Status medregner også grupper og politikker.</p>'+
+ '<div class="pillbar">'+['Alle',...types].map(k=>'<button data-type="'+k+'" aria-pressed="'+(k===category)+'">'+k+'</button>').join('')+'</div>'+
+ '<div class="matrix">'+rows+'</div><div class="review" hidden></div>'+
+ '<details class="extra"><summary>Hvorfor er der adgang?</summary><p class="sub">Testen antager korrekt login og MFA. Direkte tildelinger kræver også organisationens WARP og en godkendt enhed. En enhedsregel kræver desuden den registrerede ejer og et entydigt enheds-id. En anden regel kan stadig give adgang. VM- og databasetests viser kun, om porten kan nås.</p>'+
+ list(options.map((entry,j)=>{
+   const [s,r]=pairFor(j)
+   return item(h(entry.name),devicesFor(subjects[s]).map(d=>{
+    const a=deviceResult(d,r)
+    return h(personLabel(owners[d]))+' · '+h(devices[d])+' · '+a.why+(a.sources.length?' · '+a.sources.join(', '):'')
+   }).join('<br>'))
+ }).join(''))+'</details>'+
+ '<div class="endlinks">'+(active.length?deviceLink(active[0],'Se enhedsstatus'):link('warp','Se enhedsstatus'))+link('logs','Se ændringer')+'</div>'
+ const rerender=id=>{renderRelations();byId(id)?.focus({preventScroll:true})}
+ byId('direction').onchange=e=>{side=e.target.value;category='Alle';rerender('direction')}
+ byId('origin').onchange=e=>{
+   if(forward)subject=Number(e.target.value)
+   else resource=Number(e.target.value)
+   category='Alle';rerender('origin')
+ }
+ page.querySelectorAll('[data-type]').forEach(btn=>btn.onclick=()=>{
+  category=btn.dataset.type
+  page.querySelectorAll('[data-type]').forEach(t=>t.setAttribute('aria-pressed',String(t===btn)))
+  page.querySelectorAll('.relation').forEach(row=>row.hidden=category!=='Alle'&&row.dataset.kind!==category)
+ })
+ page.querySelectorAll('[data-edge]').forEach(box=>box.onchange=()=>{
+  const key=box.dataset.edge
+  if(box.checked===edges.has(key))draft.delete(key)
+  else draft.set(key,box.checked)
+  updateReview()
+ })
+ updateReview()
+}
+function updateReview(){
+ const panel=page.querySelector('.review')
+ panel.hidden=!draft.size
+ page.querySelectorAll('[data-edge]').forEach(box=>box.closest('.relation').classList.toggle('modified',draft.has(box.dataset.edge)))
+ panel.innerHTML='<b>'+draft.size+(draft.size===1?' ændring':' ændringer')+'</b><div class="actionbar"><button id="discard">Fortryd</button><button class="primary" id="inspect">Gennemgå</button></div>'
+ byId('discard').onclick=()=>{draft.clear();renderRelations()}
+ byId('inspect').onclick=reviewChanges
+}
+function changes(){
+ const after=projected()
+ return Array.from(draft,([key,add])=>{
+  const [id,r]=key.split(':'),s=subjects.find(x=>x.key===id),t=targetsCatalog[r]
+  const tests=devicesFor(s).map(d=>{
+   const before=deviceResult(d,Number(r)),next=deviceResult(d,Number(r),after)
+   return {name:h(personLabel(owners[d]))+' · '+h(devices[d]),before:before.why,after:next.why,ok:next.ok,sources:next.sources,retained:!add&&next.ok}
+  })
+  return {label:(add?'Tilføj':'Fjern')+' · '+h(s.name)+' → '+t.name,detail:t.action+' · '+s.scope,limit:t.limit||'Andre apps og delte politikker bevares.',tests}
+ })
+}
+const checkDialog=byId('check-dialog')
+checkDialog.onclose=()=>{if(!draft.size)byId('origin')?.focus({preventScroll:true})}
+function reviewChanges(){
+ const updates=changes()
+ byId('check-title').textContent='Gennemgå ændringer'
+ byId('check-content').innerHTML='<p class="sub">Forventet resultat med aktuelle enheder. Alle valg fra alle filtre er med.</p>'+updates.map(change=>
+ '<div class="result"><strong>'+change.label+'</strong><p class="sub">'+change.detail+'</p>'+change.tests.map(test=>'<div class="testcase"><div>'+test.name+'</div><b class="'+(test.ok?'':'pending')+'">'+test.before+' → '+test.after+'</b></div>'+(test.retained?'<p class="sub">Stadig tilladt via '+test.sources.join(' og ')+'.</p>':'')).join('')+'<p class="sub">'+change.limit+'</p></div>'
+ ).join('')+'<p class="sub">Kun demoen ændres. Testen bruger fiktive enheder og rettigheder.</p>'
+ byId('apply').hidden=false
+ byId('back').textContent='Tilbage'
+ checkDialog.showModal()
+ checkDialog.scrollTop=0
+}
+byId('back').onclick=()=>checkDialog.close()
+byId('apply').onclick=()=>{
+ if(!draft.size)return
+ const updates=changes()
+ edges=projected()
+ for(const change of updates)historyLog.unshift([change.label,change.detail])
+ draft.clear()
+ draw()
+ byId('check-title').textContent='Gemt i demoen'
+ byId('check-content').innerHTML=updates.map(change=>'<div class="result"><strong>'+change.label+'</strong>'+change.tests.map(test=>'<p class="sub">'+test.name+' · '+test.after+'<br>'+(test.sources.join(' · ')||'Ingen resterende regel')+'</p>').join('')+'</div>').join('')
+ byId('apply').hidden=true
+ byId('back').textContent='Færdig'
+ byId('back').focus({preventScroll:true})
+ checkDialog.scrollTop=0
+}
+function resourceIndex(){
+ const categoryName={machines:'Maskiner',services:'Tjenester',ai:'AI-modeller'}[view]
+ const active=targetsCatalog.map((entry,i)=>[entry,i]).filter(([t])=>t.kind===categoryName)
+ return scene(categoryName,active.length+' ressourcer','Se, hvem der har adgang, og ændr den her.')+
+ list(active.map(([t,r])=>item(t.name,t.action+' · '+t.detail,relationLink('',r,'Hvem har adgang?'))).join(''))+
+ '<details class="extra"><summary>Tekniske grænser</summary>'+active.map(([t])=>item(t.control,t.limit)).join('')+'</details>'
+}
+function renderModule(){
+ page.innerHTML=''
+ bottom.innerHTML=''
+ const selectedApp=names[current]
+ const policy=policyCard()
+ const overview=view==='overview',special=view==='access'||view==='warp'
+ root.hidden=!special
+ const design=selected===5?'bay':'lines'
+ document.body.dataset.design=design
+
+ if(view==='relations'){renderRelations();return}
+ if(view==='machines'||view==='services'){page.innerHTML=resourceIndex();return}
+ if(view==='new'){renderSetup();return}
+ if(view==='warp'){warpControls();return}
+ if(special){
+   bottom.innerHTML=policy+related('apps','warp','logs')
+   return
+ }
+ if(overview){
+  page.innerHTML='<div class="overview '+design+'"><svg viewBox="0 0 880 378" aria-hidden="true">'+(design==='bay'?accessHarbor(current):flow(current))+'</svg><div class="caption"><div class="kicker">Adgangsforsøg</div><h2>'+grants.filter(Boolean).length+' af 4 tilladt</h2><p class="sub">'+selectedApp+' · '+outcome(grants[current])+'</p></div>'+apps()+'</div>'+list(item('Adgang til '+selectedApp,people[current]+' · '+reason(current),relationLink('',current,'Hvem har adgang?')+link('apps','Vis app'))+item('WARP',connected.filter(Boolean).length+' af '+devices.length+' enheder forbundet',link('warp','Vis enheder')+newLink())+item('Netværk',uniqueTunnels.length+' tunneler online · '+fmt(totalRequests)+' forespørgsler i dag',link('tunnels')+link('analytics')))
+  return
+ }
+ if(view==='apps'){
+  page.innerHTML=apps()+policy+'<details class="extra"><summary>Teknik og drift · '+hosts[current]+'</summary>'+list(
+   item('Adgangsforsøg · '+outcome(grants[current]),people[current]+' · '+reason(current),link('access'))+
+   item(devices[current],connected[current]?'WARP forbundet':'WARP afbrudt',deviceLink(current,'Vis enhed'))+
+   item('DNS · CNAME',hosts[current]+' · Styres af tunnelruten',link('dns'))+
+   item('Tunnel · '+tunnels[current],'Online · '+tunnels.filter(t=>t===tunnels[current]).length+' tilknyttede apps',link('tunnels'))+
+   item('Certifikat · *.example.org','Aktivt · Delt af alle fire apps',link('tls'))+
+   item('Webtrafik',fmt(requests[current])+' forespørgsler i dag',link('analytics')+link('waf')))+ '</details>'
+  return
+ }
+ if(view==='dns'){
+   page.innerHTML=title('example.org')+list(seq(4,j=>item(hosts[j],'CNAME · Styres af tunnelruten i '+tunnels[j],'<a href="#tunnels" data-target="'+j+'">Vis tunnel</a>'+appLink(j)))+item('example.org · MX og SPF','Styres af mailopsætningen',link('mail')))+related('domains')
+   return
+ }
+ if(view==='tunnels'){
+   const focused=tunnels[current]
+   page.innerHTML=title('3 tunneler online')+list([focused,...uniqueTunnels.filter(t=>t!==focused)].map(t=>{
+     const indices=names.map((_,j)=>j).filter(j=>tunnels[j]===t)
+     return item(t+(focused===t?' · '+selectedApp:''),indices.map(j=>hosts[j]).join(' · '),indices.map(appLink).join(''))
+   }).join(''))+related('dns','balance','logs')
+   return
+ }
+ if(view==='analytics'){
+   page.innerHTML=title(fmt(totalRequests)+' forespørgsler i dag')+list(seq(4,j=>item(names[j],fmt(requests[j])+' forespørgsler · '+(100*requests[j]/totalRequests).toFixed(1).replace('.',',')+' %',appLink(j))))+related('logs','speed','waf')
+   return
+ }
+ if(view==='logs'){
+   page.innerHTML=title('Ændringer i demoen')+list(historyLog.length?historyLog.map(entry=>item(entry[0],entry[1])).join(''):item('Ingen ændringer endnu','Når du gemmer en politik, vises ændringen her.',link('apps')))+title('Aktuelle adgangstests')+list(seq(4,j=>item(people[j]+' · '+outcome(grants[j]),reason(j),appLink(j))))
+   return
+ }
+ const [heading,rows,links]=catalogue[view]
+ const facts=list(rows.map(([name,value])=>item(name,value)).join(''))
+ page.innerHTML=(view==='ai'?resourceIndex()+'<details class="extra"><summary>'+heading+'</summary>'+facts+'</details>':title(heading)+facts)+related(...links)
+}
+// A separate draft keeps enrollment independent of unsaved changes in Adgang.
+let setup=null,savedMessage=''
+const platformList=['iPhone','iPad','Android','Windows','Mac','Linux']
+const stages=['Bruger','Enhed','Adgang','Oversigt']
+function startSetup(owner='',target='',origin='warp'){
+ let n=1,email
+ do{email='sofie.lind'+(n>1?n:'')+'@example.org';n++}while(emails.includes(email))
+ return {step:0,owner:owner===''?null:Number(owner),name:'Sofie Lind'+(n>2?' '+(n-1):''),email,group:'',
+   platform:'iPhone',device:'',scope:'device',picked:new Set(target===''?[]:[Number(target)]),filter:'Alle',origin,target}
+}
+function setupPerson(){
+ const s=setup,u=s.owner??people.length
+ if(s.owner!==null)return {u,name:people[u],email:emails[u],groups:memberOf(u)}
+ return {u,name:s.name.trim(),email:s.email.trim().toLowerCase(),groups:subjects.filter(g=>g.key===s.group)}
+}
+function suggestedDevice(){
+ const who=setupPerson(),name=who.name.split(' ')[0]||'Min'
+ const type={Windows:'Windows-pc',Linux:'Linux-pc',Android:'Android-telefon'}[setup.platform]||setup.platform
+ return name+(/[sxz]$/i.test(name)?'’':'s')+' '+type
+}
+const deviceName=()=>setup.device.trim()||suggestedDevice()
+function setupPlan(){
+ const person=setupPerson(),d=devices.length
+ const state={user:person.u,groups:person.groups,trusted:true,online:true}
+ const key=setup.scope==='device'?'d'+d:'p'+person.u
+ const proposed=new Set(edges)
+ const rows=targetsCatalog.map((target,r)=>{
+  const prior=deviceResult(d,r,edges,state),added=!prior.ok&&setup.picked.has(r)
+  if(added)proposed.add(key+':'+r)
+  return {r,target,prior,added,after:deviceResult(d,r,proposed,state)}
+ })
+ return {person,d,key,proposed,rows,changes:rows.filter(x=>x.added),allowed:rows.filter(x=>x.after.ok)}
+}
+function setupArt(){
+ const bay=selected===5,step=setup.step
+ const tones=bay?['#6be9d2','#66cbec','#9dffe5']:['#ba8dff','#83dcff','#5bffd5']
+ const silhouette=bay?
+   seq(26,j=>path('M-8 '+(154+4*j)+'Q78 '+(120+5*j)+' 195 '+(173+4*j)+'T380 '+(145+4*j),'#5ff5be44',.9))+
+   [[77,133,57],[288,148,52],[224,180,69],[120,183,45],[173,193,78],[35,176,38]].map(([x,y,height])=>
+    prism(x,y+height,32,12,['#487985','#1e4855','#103540'])+prism(x,y,20,height,['#bbfff1','#509a99','#23616c'])+
+    seq(Math.floor(height/10),j=>path('M'+(x+3)+' '+(y+16+j*10)+'l14 -7','#b8fff3',2))).join(''):
+   seq(36,i=>path('M-10 '+(45+4*i)+'C80 '+(196-2.7*i)+' 238 '+(-4+6*i)+' 370 '+(75+4*i),'#7aafff31',.9))
+ const ribbons=tones.map((c,i)=>{
+   const line='M-14 '+(42+65*i)+'C82 '+(42+65*i)+' 75 118 180 118S275 '+(208-i*69)+' 374 '+(208-i*69)
+   return path(line,c+'12',15)+path(line,c+'39',6)+path(line,c,2)+path(line,'#efffff',3,'none','class="trace"')+
+    [[48,[53,109,164][i]],[312,[195,136,77][i]]].map(([x,y])=>dot(x,y,8,c+'3c')+dot(x,y,4,c)+dot(x,y,2,'white')).join('')
+ }).join('')
+ let glyph
+ if(step===0)glyph='<circle cy="-10" r="10"/><path d="M-19 20v-3a19 14 0 0 1 38 0v3"/>'
+ else if(step===1)glyph=platformList.indexOf(setup.platform)<3?'<rect x="-14" y="-24" width="28" height="48" rx="6"/><path d="M-4 -18h8M-3 17h6"/>':'<rect x="-22" y="-17" width="44" height="31" rx="4"/><path d="M-27 21h54"/>'
+ else glyph='<path d="M0 -23l20 8v14q0 15-20 25-20-10-20-25v-14Z M-9 0l6 6 13-14"/>'
+ const badge=group(180,118,1,seq(3,i=>'<circle r="'+(54+i*12)+'" stroke="'+tones[1]+'" fill="none" stroke-opacity="'+(.52-i*.16)+'"/>')+
+ dot(0,0,50,'#09192c')+dot(0,0,46,tones[1]+'25')+'<g stroke="'+tones[2]+'" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round">'+glyph+'</g>')
+ return '<svg viewBox="0 0 360 245" aria-hidden="true">'+silhouette+ribbons+badge+'</svg>'
+}
+function identityFields(person){
+ const s=setup
+ return '<h2>Hvem bruger enheden?</h2>'+
+ '<label class="field">Bruger<select id="owner"><option value="">Ny bruger</option>'+people.map((p,u)=>'<option value="'+u+'" '+(u===s.owner?'selected':'')+'>'+h(p)+' · '+h(emails[u])+'</option>').join('')+'</select></label>'+
+ (s.owner===null?
+ '<label class="field">Navn<input id="new-name" type="text" maxlength="48" required value="'+h(s.name)+'"></label>'+
+ '<label class="field">E-mail<input id="new-email" type="email" inputmode="email" required maxlength="96" value="'+h(s.email)+'"></label>'+
+ '<label class="field">Gruppe (valgfri)<select id="new-group"><option value="">Ingen gruppe</option>'+subjects.filter(g=>g.kind==='Grupper').map(g=>'<option value="'+g.key+'" '+(g.key===s.group?'selected':'')+'>'+g.name+'</option>').join('')+'</select></label>'+
+ '<p class="sub">Brug testdata. Der sendes ingen mail.</p>':
+ '<div class="known"><b>'+h(person.name)+'</b><p class="sub">'+h(person.email)+'</p><p class="sub">Har allerede '+devicesOf(person.u).map(d=>h(devices[d])).join(', ')+'.</p><p class="sub">Personlige regler og grupper følger med til den nye enhed.</p></div>')
+}
+function deviceFields(person){
+ return '<h2>Hvilken enhed?</h2><fieldset class="os"><legend>Enhedstype</legend>'+platformList.map(p=>'<label><input type="radio" name="platform" value="'+p+'" '+(setup.platform===p?'checked':'')+'><span>'+p+'</span></label>').join('')+'</fieldset>'+
+ '<label class="field">Enhedsnavn<input id="new-device" type="text" maxlength="64" required value="'+h(deviceName())+'"></label>'+
+ '<div class="known"><b>Login med WARP</b><p class="sub">'+h(person.email)+'</p><p class="sub">Vi simulerer login med to trin, godkendelse af enheden og forbindelse via WARP.</p></div>'
+}
+function grantOptions(plan){
+ const s=setup
+ return '<div class="sectionHead"><div><h2>Hvad må '+h(plan.person.name.split(' ')[0])+' bruge?</h2><p class="sub">'+h(deviceName())+' · WARP forbundet · Godkendt</p></div>'+
+ '<label class="field">Ny adgang gælder<select id="new-scope"><option value="device">Kun denne enhed</option><option value="person" '+(s.scope==='person'?'selected':'')+'>Alle brugerens enheder</option></select></label></div>'+
+ '<div class="pillbar">'+['Alle',...kinds].map(k=>'<button type="button" data-kind-filter="'+k+'" aria-pressed="'+(s.filter===k)+'">'+k+'</button>').join('')+'</div>'+
+ '<div class="matrix grant-grid">'+plan.rows.map(({target:t,r,prior,added})=>
+ '<div class="relation" data-kind="'+t.kind+'" '+(s.filter!=='Alle'&&s.filter!==t.kind?'hidden':'')+'><label><input type="checkbox" data-grant="'+r+'" '+(prior.ok?'checked disabled':added?'checked':'')+'><span><b>'+t.name+'</b><small>'+t.action+(prior.ok?' · '+prior.sources.join(' og '):'')+'</small></span>'+(prior.ok?'<span class="status ready">Har adgang</span>':'')+'</label></div>'
+ ).join('')+'</div>'
+}
+function selectionText(plan){
+ const n=plan.changes.length,m=plan.allowed.length-n
+ return (n?n+' valgt':'Ingen valgt')+(m?' · '+m+' i forvejen':'')
+}
+function confirmSetup(plan){
+ const s=setup,p=plan.person
+ const others=s.scope==='person'&&plan.changes.length?devicesOf(p.u):[]
+ return '<h2>Gennemgå adgangen</h2><div class="known"><b>'+h(p.name)+' · '+h(deviceName())+'</b><p class="sub">'+h(p.email)+' · '+s.platform+'</p><p class="sub">'+(s.owner===null?'Ny bruger':'Eksisterende bruger')+' · '+(p.groups.map(g=>g.name).join(' og ')||'Ingen gruppe')+'</p></div>'+
+ '<p class="sub">'+(plan.changes.length?(s.scope==='device'?'De nye regler gælder kun denne enhed.':'De nye regler gælder alle brugerens godkendte enheder, også fremtidige.'):'Der tilføjes ingen nye adgangsregler.')+'</p>'+
+ '<div class="grant-list">'+(plan.allowed.map(({target:t,added,after})=>'<div class="grant-line"><b>'+t.name+'</b><span>'+(added?'Ny · ':'')+after.sources.join(' og ')+'</span><p class="sub">'+t.action+'. '+(t.limit||'')+'</p></div>').join('')||'<p>Enheden tilknyttes uden adgang.</p>')+'</div>'+
+ (others.length?'<div class="known"><b>Andre enheder</b>'+others.map(d=>'<p class="sub">'+h(devices[d])+' · '+plan.changes.map(({r,target})=>target.name+' ('+deviceResult(d,r,plan.proposed).why+')').join(', ')+'</p>').join('')+'</div>':'')+
+ '<p class="sub">Kun i denne fane. Genindlæs siden for at starte forfra.</p>'
+}
+function renderSetup(){
+ if(!setup)setup=startSetup()
+ const s=setup,k=s.step,plan=setupPlan(),p=plan.person
+ const content=[()=>identityFields(p),()=>deviceFields(p),()=>grantOptions(plan),()=>confirmSetup(plan)][k]()
+ const preview='<div class="setup-visual">'+setupArt()+'<div><div class="kicker">'+['Brugerprofil','WARP-klient','','Forventet adgang'][k]+'</div>'+
+ '<h3 id="setup-name">'+h([p.name,deviceName(),'',plan.allowed.length+' af '+targetsCatalog.length][k])+'</h3>'+
+ '<p id="setup-meta" class="sub">'+h([p.groups.map(g=>g.name).join(' og ')||'Ingen gruppe',p.name,'','WARP forbundet · Godkendt'][k])+'</p></div></div>'
+ page.innerHTML='<form id="enroll" autocomplete="off" novalidate><ol class="steps">'+stages.map((label,j)=>'<li '+(k===j?'aria-current="step"':j<k?'class="complete"':'')+'>'+label+'</li>').join('')+'</ol>'+
+ '<section class="setup-wrap '+(k===2?'wide':'')+'">'+(k===2?'':preview)+'<div class="setup-body">'+content+'<div id="invalid" role="alert"></div></div></section>'+
+ '<div class="setup-actions"><div class="actionbar"><a href="#'+s.origin+'" id="cancel-new">Annuller</a></div>'+
+ (k===2?'<span id="picked" role="status">'+selectionText(plan)+'</span>':'')+
+ '<div class="actionbar">'+(k?'<button type="button" id="prev">Tilbage</button>':'')+'<button type="submit" class="primary" id="next">'+['Vælg enhed','Simulér login','Gennemgå','Gem i demo'][k]+'</button></div></div></form>'
+ const form=byId('enroll')
+ form.onsubmit=e=>{e.preventDefault();if(s===setup&&form.isConnected)nextStep()}
+ if(k)byId('prev').onclick=()=>goToStep(k-1)
+ const stay=id=>{renderSetup();byId(id)?.focus({preventScroll:true})}
+ form.oninput=()=>{byId('invalid').textContent='';form.querySelector('[aria-invalid]')?.removeAttribute('aria-invalid')}
+ if(!k){
+   byId('owner').onchange=e=>{
+     s.owner=e.target.value===''?null:Number(e.target.value)
+     s.device='';s.filter='Alle';s.scope='device'
+     s.picked=new Set(s.target===''?[]:[Number(s.target)])
+     stay('owner')
+   }
+   if(s.owner===null){
+     byId('new-name').oninput=e=>{s.name=e.target.value;byId('setup-name').textContent=s.name||'Ny bruger'}
+     byId('new-email').oninput=e=>s.email=e.target.value
+     byId('new-group').onchange=e=>{s.group=e.target.value;stay('new-group')}
+   }
+ }else if(k===1){
+   form.querySelectorAll('[name=platform]').forEach(radio=>radio.onchange=()=>{
+     s.platform=radio.value
+     byId('new-device').value=deviceName()
+     byId('setup-name').textContent=deviceName()
+     form.querySelector('.setup-visual svg').outerHTML=setupArt()
+   })
+   byId('new-device').oninput=e=>{s.device=e.target.value;byId('setup-name').textContent=deviceName()}
+ }else if(k===2){
+   byId('new-scope').onchange=e=>s.scope=e.target.value
+   form.querySelectorAll('[data-grant]').forEach(box=>box.onchange=()=>{
+     const r=Number(box.dataset.grant)
+     box.checked?s.picked.add(r):s.picked.delete(r)
+     byId('picked').textContent=selectionText(setupPlan())
+   })
+   form.querySelectorAll('[data-kind-filter]').forEach(btn=>btn.onclick=()=>{
+     s.filter=btn.dataset.kindFilter
+     form.querySelectorAll('[data-kind-filter]').forEach(b=>b.setAttribute('aria-pressed',String(b===btn)))
+     form.querySelectorAll('.relation').forEach(row=>row.hidden=s.filter!=='Alle'&&s.filter!==row.dataset.kind)
+   })
+ }
+}
+function goToStep(n){
+ setup.step=n
+ renderSetup()
+ const heading=page.querySelector('h2')
+ heading.tabIndex=-1
+ heading.focus({preventScroll:true})
+ if(view==='warp'&&savedMessage){byId('note').textContent=savedMessage;savedMessage=''}
+ window.scrollTo(0,0)
+}
+function nextStep(){
+ const s=setup,person=setupPerson()
+ function invalid(id,message){
+   byId('invalid').textContent=message
+   const field=byId(id)
+   field.setAttribute('aria-invalid','true')
+   field.setAttribute('aria-describedby','invalid')
+   field.focus()
+ }
+ if(s.step===0&&s.owner===null){
+   if(!person.name)return invalid('new-name','Skriv et navn på testbrugeren.')
+   if(!byId('new-email').validity.valid)return invalid('new-email','Skriv en gyldig e-mail, fx sofie@example.org.')
+   if(emails.includes(person.email))return invalid('new-email','E-mailen findes allerede. Vælg den eksisterende bruger øverst.')
+ }
+ if(s.step===1){
+   if(!byId('new-device').value.trim())return invalid('new-device','Giv enheden et navn.')
+   if(devicesOf(person.u).some(d=>devices[d].toLowerCase()===deviceName().toLowerCase()))return invalid('new-device','Brugeren har allerede en enhed med det navn. Vælg et andet navn.')
+ }
+ if(s.step<3){goToStep(s.step+1);return}
+ const {d,proposed,allowed,changes}=setupPlan(),u=person.u
+ const name=deviceName()
+ if(s.owner===null){
+   people.push(person.name)
+   emails.push(person.email)
+   subjects.push(personEntry(u))
+   for(const g of person.groups)g.users.push(u)
+ }
+ devices.push(name)
+ platforms.push(s.platform)
+ owners.push(u)
+ connected.push(true)
+ approved.push(true)
+ subjects.push(deviceEntry(d))
+ edges=proposed
+ for(const [key,value] of draft)if(edges.has(key)===value)draft.delete(key)
+ probes.push(s.target!==''?Number(s.target):(changes[0]||allowed[0])?.r??0)
+ activeDevice=d
+ subject=subjectIndex('d'+d)
+ side='subject';category='Alle'
+ const summary=allowed.length?'Adgang til '+allowed.map(({target})=>target.name).join(', ')+'.':'Ingen adgang endnu.'
+ savedMessage=name+' er tilføjet. '+(allowed.length?'Adgang til '+allowed.length+' af '+targetsCatalog.length+'.':'Ingen adgang endnu.')
+ historyLog.unshift(['Ny enhed · '+h(name),h(personLabel(u))+' · '+summary])
+ setup=null
+ location.hash='warp'
+}
+
+const required=byId('require-device')
+function targets(){
+ return byId('scope').querySelector('input:checked')?.value==='own'?[current]:members(refs[current])
+}
+function preview(){
+ const affected=targets()
+ byId('effects').innerHTML='<b>Konsekvens for '+affected.length+' '+(affected.length===1?'app':'apps')+'</b>'+affected.map(j=>{
+   const was=permitted(j),next=permitted(j,required.checked)
+   return '<div class="impact"><span>'+names[j]+' · '+people[j].split(' ')[0]+'</span><span class="'+(was===next?'':'changed')+'">'+outcome(was)+' → '+outcome(next)+'</span></div>'
+ }).join('')+'<p class="sub">Andre tildelinger bevares. '+(required.checked?'Enheder skal være godkendt.':'Også enheder uden godkendelse kan få adgang, hvis resten af kravene er opfyldt.')+'</p>'
+ byId('commit').disabled=required.checked===policies[refs[current]].device
+}
+function edit(){
+ const id=refs[current],p=policies[id],affected=members(id)
+ byId('edit-title').textContent=p.title
+ byId('scope').innerHTML=affected.length>1?
+ '<p class="sub">Delt politik for '+affected.map(j=>names[j]).join(' og ')+'. Vælg, hvor ændringen skal gælde.</p><label class="line"><input type="radio" name="scope" value="own" checked>Kun '+names[current]+' · Opret særskilt kopi</label><label class="line"><input type="radio" name="scope" value="shared">Begge apps · Ret den delte politik</label>':
+ '<p>Gælder kun '+names[current]+'.</p>'
+ required.checked=p.device
+ preview()
+ editor.showModal()
+}
+editor.onchange=preview
+byId('commit').onclick=()=>{
+ const id=refs[current],affected=targets(),copy=affected.length<members(id).length
+ if(required.checked===policies[id].device)return
+ if(copy) refs[current]=policies.push({title:policies[id].title+' · '+names[current],device:required.checked})-1
+ else policies[id].device=required.checked
+ const summary=affected.map(j=>names[j]).join(' og ')+' · '+(required.checked?'Enhedsgodkendelse påkrævet':'Krav om enhedsgodkendelse fjernet')
+ historyLog.unshift([copy?'Særskilt politik oprettet':'Politik ændret',summary])
+ editor.close()
+ draw()
+ byId('note').textContent='Gemt i demoen. '+summary
+ document.querySelector('[data-edit]')?.focus({preventScroll:true})
+ byId('note').scrollIntoView({block:'center'})
+}
+function show(index){
+ selected=index
+ warpMode=view==='warp'
+ panels.forEach((p,k)=>{
+   p.parentElement.hidden=k!==index
+   designPicker.options[k].hidden=k<4&&view!=='access'
+   designPicker.options[k].disabled=k<4&&view!=='access'
+ })
+ designPicker.value=index
+ draw()
+}
+const designPicker=document.createElement('select')
+designPicker.setAttribute('aria-label','Visuelt design')
+panels.forEach((el,k)=>designPicker.add(new Option(el.parentElement.dataset.variant,k)))
+designPicker.onchange=()=>show(Number(designPicker.value))
+designs.append(designPicker)
+function navigate(){
+ const id=location.hash.slice(1)
+ view=Object.hasOwn(labels,id)?id:'overview'
+ byId('page-title').textContent=labels[view]
+ document.title=labels[view]+' · FlareControl'
+ byId('sections').querySelectorAll('a').forEach(a=>{
+  if(a.hash==='#'+view){a.setAttribute('aria-current','page');if(a.closest('details'))a.closest('details').open=true}
+  else a.removeAttribute('aria-current')
+ })
+ byId('note').textContent=''
+  closeMenu()
+ if(view!=='new')setup=null
+ show(view!=='access'&&selected<4?4:selected)
+ if(view==='warp'&&savedMessage){byId('note').textContent=savedMessage;savedMessage=''}
+ window.scrollTo(0,0)
+}
+document.addEventListener('click',event=>{
+ const target=event.target.closest('button,a,[data-pick]')
+ if(!target)return
+ if(target.matches('a')){
+   search.value='';filterMenu()
+   if(target.hasAttribute('data-subject')){
+    category='Alle'
+    if(target.dataset.subject!==''){subject=Number(target.dataset.subject);side='subject'}
+    else{resource=Number(target.dataset.resource);side='resource'}
+   }
+ }
+ if(target.dataset.device!==undefined)activeDevice=Number(target.dataset.device)
+ if(target.dataset.new!==undefined)setup=startSetup(target.dataset.new,target.dataset.for,view)
+ if(target.hasAttribute('data-edit'))edit()
+ if(target.hasAttribute('data-target'))current=Number(target.dataset.target)
+ if(target.matches('a[href^="#"]')&&target.hash===location.hash){event.preventDefault();navigate()}
+ if(target.hasAttribute('data-app')||target.closest('.overview [data-pick]')){
+   current=Number(target.dataset.app??target.dataset.pick)
+   const keep=target.hasAttribute('data-app')
+   draw()
+   if(keep)page.querySelector('[data-app="'+current+'"]')?.focus({preventScroll:true})
+ }
+})
+window.addEventListener('hashchange',()=>{navigate();byId('page-title').focus({preventScroll:true})})
+byId('reset').onclick=()=>{
+ current=activeDevice=1
+ setup=null
+ savedMessage=''
+ for(const arr of [people,emails,devices,platforms,owners,probes,approved,connected])arr.length=original.length
+ subjects.length=baseSubjects
+ for(const g of subjects.filter(s=>s.kind==='Grupper'))g.users=g.users.filter(u=>u<original.length)
+ probes.forEach((v,d)=>probes[d]=d)
+ search.value='';filterMenu()
+ initWarp.forEach((v,i)=>connected[i]=v)
+ original.forEach((v,i)=>approved[i]=v)
+ edges=new Set(initialEdges)
+ draft.clear()
+ subject=0;resource=0;side='subject';category='Alle'
+ historyLog=[]
+ refs=[0,1,1,2]
+ policies=initialPolicy()
+ draw()
+ byId('note').textContent='Demoen er nulstillet.'
+}
+navigate()
+})()
+</script>
+</main></div>
+</body></html>
